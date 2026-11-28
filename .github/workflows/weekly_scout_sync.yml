@@ -104,17 +104,26 @@ jobs:
           uv run dbt build
 
       - name: Refresh Local DuckDB Warehouse (When Prod Target Is MotherDuck)
-        if: steps.dbt_build.outcome == 'success' && secrets.MOTHERDUCK_TOKEN != ''
+        if: steps.dbt_build.outcome == 'success'
         env:
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
           DBT_TARGET: dev
         run: |
-          echo "Syncing local data/silver/scout_warehouse.duckdb for Streamlit fallback..."
-          cd dbt_project
-          uv run dbt build
+          if [ -n "$MOTHERDUCK_TOKEN" ]; then
+            echo "Syncing local data/silver/scout_warehouse.duckdb for Streamlit fallback..."
+            cd dbt_project
+            uv run dbt build
+          else
+            echo "Local DuckDB warehouse already built in dev target."
+          fi
 
       - name: Commit & Push Updated Bronze & DuckDB Warehouse
-        if: steps.dbt_build.outcome == 'success' && github.event.inputs.dry_run != 'true'
+        if: steps.dbt_build.outcome == 'success'
         run: |
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            echo "Dry-run mode: skipping git commit & push."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/bronze/ data/silver/scout_warehouse.duckdb
