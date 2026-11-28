@@ -304,3 +304,7 @@ class TestLeaguesConfig:
             "Liga Gimel South",
         }
         assert expected_names == league_names_en
+
+        gimel_south = next(l for l in validated_leagues if l.league_id == 684)
+        assert gimel_south.name_en == "Liga Gimel South"
+        assert gimel_south.box_id == 20

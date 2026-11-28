@@ -282,3 +282,61 @@ class TestPlayerBioCacheFilter:
         # Parquet file must contain both snapshots (for SCD Type 2 modeling)
         table = pq.read_table(players_path)
         assert len(table) == 2
+
+
+class TestBoxIdResolution:
+    """Tests for dynamic LeagueGamesList box ID extraction and fallback."""
+
+    def test_extract_box_id_from_html(self):
+        """Extracts box widget ID from rendered games-table or data-forreload attributes."""
+        from src.ingest.ifa_crawler import IFACrawler
+
+        html = "<div class='league-table games-table' id='gl_684|28|20|1|-1'></div>"
+        assert IFACrawler._extract_box_id_from_html(html, league_id=684, season_id=28) == 20
+        assert IFACrawler._extract_box_id_from_html("<html></html>", league_id=684, season_id=28) is None
+
+    def test_build_candidate_box_ids_deduplicates_and_prioritizes(self):
+        """Configured and detected box IDs take priority ahead of fallback candidates."""
+        from src.ingest.ifa_crawler import IFACrawler
+
+        assert IFACrawler._build_candidate_box_ids(20, 20) == [20, 10, 0]
+        assert IFACrawler._build_candidate_box_ids(None, 20) == [20, 10, 0]
+        assert IFACrawler._build_candidate_box_ids(None, None) == [10, 20, 0]
+
+    def test_discover_completed_matches_falls_back_to_box_20(self, tmp_path: Path):
+        """When box=10 returns empty HtmlData, crawler falls back to box=20 (Liga Gimel South)."""
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock
+        from src.ingest.ifa_crawler import IFACrawler
+
+        cfg = tmp_path / "leagues.yaml"
+        cfg.write_text(
+            "default_season_id: 28\nleagues:\n"
+            "  - league_id: 684\n    season_id: 28\n    tier: 'Senior Tier 5'\n"
+            "    region: 'South'\n    name_en: 'Liga Gimel South'\n    name_he: 'ליגה ג'\n",
+            encoding="utf-8",
+        )
+        crawler = IFACrawler(config_path=cfg, bronze_dir=tmp_path / "bronze", sync_r2=False)
+
+        league_html = "<select class='round-ajax-changer'><option value='1'>1</option></select>"
+        empty_xml = "<?xml version='1.0' encoding='utf-8'?><ResponseData><HtmlData /></ResponseData>"
+        games_xml = (
+            "<?xml version='1.0' encoding='utf-8'?><ResponseData><HtmlData>"
+            "&lt;div class='table_row' data-team1='11' data-team2='22'&gt;"
+            "&lt;a href='/leagues/games/game/?game_id=1138999'&gt;game&lt;/a&gt;"
+            "&lt;div class='game-date'&gt;18/09/2026&lt;/div&gt;"
+            "&lt;div class='result'&gt;0 : 11&lt;/div&gt;&lt;/div&gt;"
+            "</HtmlData></ResponseData>"
+        )
+
+        async def fake_eval(script: str) -> str:
+            return games_xml if "box=20" in script else empty_xml
+
+        crawler.fetch_page_content = AsyncMock(return_value=league_html)
+        page = MagicMock()
+        page.evaluate = AsyncMock(side_effect=fake_eval)
+
+        matches = asyncio.run(crawler.discover_completed_matches(page, season_id=28, league_id=684))
+        assert len(matches) == 1
+        assert matches[0]["match_id"] == 1138999
+        assert matches[0]["league_id"] == 684
