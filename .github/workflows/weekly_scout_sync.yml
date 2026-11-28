@@ -50,16 +50,12 @@ jobs:
           enable-cache: true
           version: "latest"
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
       - name: Install Dependencies
         run: |
           mkdir -p data/bronze data/silver output
+          uv python install 3.12
           if [ ! -d .venv ]; then
-            uv venv
+            uv venv --python 3.12
           fi
           uv pip install -e ".[dev]"
           if [ "${RUNNER_OS:-}" = "Linux" ]; then
@@ -138,7 +134,15 @@ jobs:
           git add data/bronze/ data/silver/scout_warehouse.duckdb
           if ! git diff --cached --quiet; then
             git commit -m "chore: sync bronze data & scout_warehouse.duckdb [skip ci]"
-            git push
+            for attempt in 1 2 3; do
+              if git push; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                exit 1
+              fi
+              sleep 5
+            done
           else
             echo "No data changes to commit."
           fi
