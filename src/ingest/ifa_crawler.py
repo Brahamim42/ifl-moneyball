@@ -285,16 +285,63 @@ class IFACrawler:
         await page.goto(url, wait_until="domcontentloaded", timeout=45000)
         return await page.content()
 
+    @staticmethod
+    def _extract_box_id_from_html(html: str, league_id: int, season_id: int) -> Optional[int]:
+        """Extract the LeagueGamesList box ID from rendered DOM attributes if present."""
+        pattern = re.compile(rf"(?:gl_|data-forreload=['\"]){league_id}\|{season_id}\|(\d+)\|")
+        match = pattern.search(html)
+        if match:
+            return int(match.group(1))
+        return None
+
+    @staticmethod
+    def _build_candidate_box_ids(
+        configured_box_id: Optional[int],
+        detected_box_id: Optional[int],
+    ) -> list[int]:
+        """Build deduplicated candidate box IDs for LeagueGamesList requests."""
+        candidates: list[int] = []
+        for candidate in (configured_box_id, detected_box_id, 10, 20, 0):
+            if candidate is not None and candidate not in candidates:
+                candidates.append(candidate)
+        return candidates
+
+    async def _fetch_round_games_html(
+        self,
+        page,
+        league_id: int,
+        season_id: int,
+        round_id: int,
+        box_id: int,
+    ) -> str:
+        """Fetch and unescape HtmlData from IFA's LeagueGamesList ASMX endpoint."""
+        url = (
+            "https://www.football.org.il//Components.asmx/LeagueGamesList"
+            f"?league_id={league_id}&season_id={season_id}&box={box_id}&round_id={round_id}"
+            "&componentTitle=%D7%9E%D7%A9%D7%97%D7%A7%D7%99%D7%9D"
+        )
+        xml_resp = await page.evaluate(f"""async () => {{
+            const resp = await fetch('{url}');
+            return await resp.text();
+        }}""")
+
+        root = ET.fromstring(xml_resp)
+        for child in root:
+            if "HtmlData" in child.tag:
+                return html_lib.unescape(child.text or "")
+        return ""
+
     async def discover_completed_matches(
         self,
         page,
         season_id: int,
         league_id: int,
+        box_id: Optional[int] = None,
     ) -> list[dict[str, Any]]:
         """Discover all completed match IDs and metadata for a league season.
         
-        Navigates to the league portal page, inspects all round options, and fetches
-        the LeagueGamesList component for each round via in-browser AJAX.
+        Navigates to the league portal page, inspects all round options, resolves
+        the active LeagueGamesList box widget ID, and fetches each round via AJAX.
         """
         league_url = f"https://www.football.org.il/leagues/league/?league_id={league_id}&season_id={season_id}"
         logger.info(f"Discovering matches for league_id={league_id}, season_id={season_id} via {league_url}")
@@ -315,7 +362,14 @@ class IFACrawler:
             logger.warning(f"No round dropdown found for league {league_id}, defaulting to rounds 1..30")
             round_ids = list(range(1, 31))
 
-        logger.info(f"Found {len(round_ids)} rounds for league {league_id}")
+        detected_box_id = self._extract_box_id_from_html(html, league_id, season_id)
+        candidate_boxes = self._build_candidate_box_ids(box_id, detected_box_id)
+        resolved_box_id: Optional[int] = None
+
+        logger.info(
+            f"Found {len(round_ids)} rounds for league {league_id} "
+            f"(candidate box IDs: {candidate_boxes})"
+        )
 
         completed_matches: list[dict[str, Any]] = []
         seen_match_ids: set[int] = set()
@@ -323,18 +377,20 @@ class IFACrawler:
         # 2. Fetch LeagueGamesList component for each round
         for r_id in round_ids:
             try:
-                xml_resp = await page.evaluate(f"""async () => {{
-                    const url = 'https://www.football.org.il//Components.asmx/LeagueGamesList?league_id={league_id}&season_id={season_id}&box=10&round_id={r_id}&componentTitle=%D7%9E%D7%A9%D7%97%D7%A7%D7%99%D7%9D';
-                    const resp = await fetch(url);
-                    return await resp.text();
-                }}""")
-
-                # Parse XML and unescape HtmlData
-                root = ET.fromstring(xml_resp)
                 raw_html = ""
-                for child in root:
-                    if "HtmlData" in child.tag:
-                        raw_html = html_lib.unescape(child.text or "")
+                boxes_to_try = [resolved_box_id] if resolved_box_id is not None else candidate_boxes
+                for candidate_box in boxes_to_try:
+                    raw_html = await self._fetch_round_games_html(
+                        page,
+                        league_id=league_id,
+                        season_id=season_id,
+                        round_id=r_id,
+                        box_id=candidate_box,
+                    )
+                    if raw_html:
+                        if resolved_box_id is None:
+                            resolved_box_id = candidate_box
+                            logger.info(f"League {league_id}: resolved LeagueGamesList box={resolved_box_id}")
                         break
 
                 if not raw_html:
@@ -388,10 +444,16 @@ class IFACrawler:
                         "match_date": parsed_d,
                     })
             except Exception as exc:
-                logger.debug(f"Error fetching round {r_id} for league {league_id}: {exc}")
+                logger.warning(f"Error fetching round {r_id} for league {league_id}: {exc}")
                 continue
 
-        logger.info(f"Discovered total {len(completed_matches)} completed matches for league {league_id}")
+        if not completed_matches:
+            logger.warning(
+                f"Discovered 0 completed matches for league {league_id} "
+                f"(tested boxes: {candidate_boxes})"
+            )
+        else:
+            logger.info(f"Discovered total {len(completed_matches)} completed matches for league {league_id}")
         return completed_matches
 
     @retry(
@@ -492,7 +554,12 @@ class IFACrawler:
                 logger.info(f"League {lid}: {len(skip_ids)} matches in Bronze watermark to skip")
 
                 # Discover completed matches
-                completed_matches = await self.discover_completed_matches(page, target_season, lid)
+                completed_matches = await self.discover_completed_matches(
+                    page,
+                    target_season,
+                    lid,
+                    box_id=league.box_id,
+                )
 
                 # Filter out watermarked matches
                 matches_to_fetch = [m for m in completed_matches if m["match_id"] not in skip_ids]
