@@ -21,9 +21,9 @@ on:
         default: false
         type: boolean
 
-# Required permissions for GITHUB_TOKEN to deploy dbt docs to GitHub Pages
+# Required permissions for GITHUB_TOKEN to commit synced data & deploy dbt docs to GitHub Pages
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -102,6 +102,28 @@ jobs:
           echo "Executing dbt build (staging views -> silver star schema & SCD2 -> gold marts + tests)..."
           cd dbt_project
           uv run dbt build
+
+      - name: Refresh Local DuckDB Warehouse (When Prod Target Is MotherDuck)
+        if: steps.dbt_build.outcome == 'success' && secrets.MOTHERDUCK_TOKEN != ''
+        env:
+          DBT_TARGET: dev
+        run: |
+          echo "Syncing local data/silver/scout_warehouse.duckdb for Streamlit fallback..."
+          cd dbt_project
+          uv run dbt build
+
+      - name: Commit & Push Updated Bronze & DuckDB Warehouse
+        if: steps.dbt_build.outcome == 'success' && github.event.inputs.dry_run != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/bronze/ data/silver/scout_warehouse.duckdb
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: sync bronze data & scout_warehouse.duckdb [skip ci]"
+            git push
+          else
+            echo "No data changes to commit."
+          fi
 
       - name: Send Failure Webhook Alert (Telegram / Webhook / Email)
         if: failure() && steps.dbt_build.outcome == 'failure'
