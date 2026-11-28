@@ -34,8 +34,11 @@ concurrency:
 jobs:
   sync-and-scout:
     name: Bronze Ingest, dbt Build & Scout Digest
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout Code
@@ -55,9 +58,15 @@ jobs:
       - name: Install Dependencies
         run: |
           mkdir -p data/bronze data/silver output
-          uv venv
+          if [ ! -d .venv ]; then
+            uv venv
+          fi
           uv pip install -e ".[dev]"
-          uv run playwright install --with-deps chromium
+          if [ "${RUNNER_OS:-}" = "Linux" ]; then
+            uv run playwright install --with-deps chromium
+          else
+            uv run playwright install chromium
+          fi
 
       - name: Run Bronze IFA Crawler (--lookback-days 7)
         env:
@@ -161,7 +170,7 @@ jobs:
 
           if [ -n "$ALERT_WEBHOOK_URL" ]; then
             echo "Posting failure alert to Webhook..."
-            PAYLOAD=$(python3 -c 'import json, os; print(json.dumps({"event": "dbt_build_failure", "repository": os.environ.get("GITHUB_REPOSITORY", ""), "branch": os.environ.get("GITHUB_REF_NAME", ""), "run_url": os.environ.get("RUN_URL", ""), "message": "dbt build failed. Data quality test or model error detected."}))')
+            PAYLOAD=$(uv run python -c 'import json, os; print(json.dumps({"event": "dbt_build_failure", "repository": os.environ.get("GITHUB_REPOSITORY", ""), "branch": os.environ.get("GITHUB_REF_NAME", ""), "run_url": os.environ.get("RUN_URL", ""), "message": "dbt build failed. Data quality test or model error detected."}))')
             curl -s -X POST "$ALERT_WEBHOOK_URL" \
               -H "Content-Type: application/json" \
               -d "$PAYLOAD" || true
