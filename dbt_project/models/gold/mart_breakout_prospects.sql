@@ -109,12 +109,16 @@ youth_senior_callup as (
                          or lower(coalesce(s.current_league_name, '')) like '%noar%' 
                     then 1 end) > 0
                  and count(distinct case 
-                    when (dl.category = 'Senior' and dl.tier in ('Senior Tier 3', 'Senior Tier 4')) 
-                         or s.current_league_id in (61, 62, 71, 72, 73, 74) 
+                    when (dl.category = 'Senior' and dl.tier in ('Senior Tier 3', 'Senior Tier 4', 'Senior Tier 5')) 
+                         or s.current_league_id in (61, 62, 71, 72, 73, 74, 89, 684) 
                          or lower(coalesce(s.current_league_name, '')) like '%א%' 
                          or lower(coalesce(s.current_league_name, '')) like '%ב%' 
+                         or lower(coalesce(s.current_league_name, '')) like 'ג %' 
+                         or lower(coalesce(s.current_league_name, '')) like 'ג''%' 
+                         or lower(coalesce(s.current_league_name, '')) like '%ליגה ג%' 
                          or lower(coalesce(s.current_league_name, '')) like '%alef%' 
                          or lower(coalesce(s.current_league_name, '')) like '%bet%' 
+                         or lower(coalesce(s.current_league_name, '')) like '%gimel%' 
                     then 1 end) > 0
         then true else false end as is_youth_senior_callup
     from {{ ref('snap_players_scd2') }} s
