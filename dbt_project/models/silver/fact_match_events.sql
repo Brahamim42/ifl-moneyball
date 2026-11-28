@@ -29,7 +29,15 @@ with raw_apps as (
     join {{ ref('stg_matches') }} m
         on a.match_id = m.match_id
     {% if is_incremental() %}
-    where m.match_date >= (select coalesce(max(d.full_date), date '1970-01-01') from {{ this }} f join {{ ref('dim_dates') }} d on f.date_key = d.date_key)
+    where not exists (
+        select 1 from {{ this }} existing
+        where existing.match_id = m.match_id
+    )
+    or m.match_date >= (
+        select coalesce(max(d.full_date), date '1970-01-01') - interval '14 days'
+        from {{ this }} f
+        join {{ ref('dim_dates') }} d on f.date_key = d.date_key
+    )
     {% endif %}
 ),
 goals as (
