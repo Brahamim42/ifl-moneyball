@@ -68,7 +68,6 @@ leagues:
 
   - league_id: 684
     season_id: 28
-    box_id: 20
     tier: "Senior Tier 5"
     region: "South"
     name_en: "Liga Gimel South"
