@@ -117,7 +117,6 @@ class LeagueSeason(BaseContract):
     """Configuration and metadata contract for an IFA target division."""
     league_id: int = Field(..., description="Official IFA league identifier")
     season_id: int = Field(..., description="Official IFA season identifier")
-    box_id: Optional[int] = Field(None, description="Optional IFA LeagueGamesList box widget ID")
     tier: str = Field(..., description="League competition tier (e.g. Senior Tier 3, U19 Tier 2)")
     region: Optional[str] = Field(None, description="Geographic region (North, South, Central)")
     name_en: str = Field(..., description="English league name")
