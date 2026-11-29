@@ -7,9 +7,8 @@
 [![DuckDB](https://img.shields.io/badge/warehouse-DuckDB%20%7C%20MotherDuck-FFF000.svg?logo=duckdb)](https://duckdb.org/)
 [![Playwright](https://img.shields.io/badge/crawler-Playwright%20Async-2EAD33.svg?logo=playwright)](https://playwright.dev/)
 [![Streamlit](https://img.shields.io/badge/explorer-Streamlit%20RTL-FF4B4B.svg?logo=streamlit)](app.py)
-[![Claude AI](https://img.shields.io/badge/AI%20Analyst-Claude%203.5%20Haiku-D97706.svg?logo=anthropic)](src/reporting/scout_digest.py)
 
-> An end-to-end, production-grade **Data Engineering & Lakehouse Scouting Platform** (and solo micro-SaaS) that discovers and tracks undervalued U21/U23 breakout football prospects across Israel's lower senior tiers (Liga Alef, Liga Bet, Liga Gimel) and top youth divisions (Liga Leumit LaNoar).
+> An end-to-end, **Data Engineering & Lakehouse Scouting Platform** that discovers and tracks undervalued U21/U23 breakout football prospects across Israel's lower senior tiers (Liga Alef, Bet, Gimel) and top youth divisions (Liga Leumit LaNoar).
 
 ---
 
