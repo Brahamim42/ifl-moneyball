@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: dim_leagues
-    description: "Dimension table containing the 10 target Israeli lower and youth football divisions"
+    description: "Dimension table containing the 8 target Israeli lower and youth football divisions"
     columns:
       - name: league_id
         description: "Official IFA league identifier"
@@ -27,7 +27,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['Senior Tier 3', 'Senior Tier 4', 'Senior Tier 5', 'U19 Tier 2']
+                values: ['Senior Tier 3', 'Senior Tier 4', 'U19 Tier 2']
       - name: category
         description: "Division category (Senior or Youth)"
         tests:
