@@ -55,7 +55,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['Senior Tier 3', 'Senior Tier 4', 'Senior Tier 5', 'U19 Tier 2']
+                values: ['Senior Tier 3', 'Senior Tier 4', 'U19 Tier 2']
       - name: category
         description: "Division category (Senior or Youth)"
         tests:
@@ -147,7 +147,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['Senior Tier 3', 'Senior Tier 4', 'Senior Tier 5', 'U19 Tier 2']
+                values: ['Senior Tier 3', 'Senior Tier 4', 'U19 Tier 2']
       - name: minutes_played
         description: "Total season minutes played (filtered for >= 270)"
         tests:
