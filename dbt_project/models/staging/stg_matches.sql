@@ -23,4 +23,5 @@ select
     cast(referee as varchar) as referee
 from raw_matches
 where match_id is not null
+  and cast(league_id as bigint) in (61, 62, 71, 72, 73, 74, 102, 103)
 qualify row_number() over (partition by match_id order by match_date desc) = 1
