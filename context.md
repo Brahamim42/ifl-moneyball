@@ -10,14 +10,14 @@
 `il-scout-engine` is an end-to-end, production-grade **Data Engineering & Data Warehousing** pipeline (and solo micro-SaaS scouting product) that tracks undervalued U21/U23 breakout football prospects across Israel's lower senior and top youth divisions.
 
 * **Primary Data Source:** The Israel Football Association portal ([football.org.il](https://www.football.org.il/)).
-* **Core Value Proposition:** While Israel's top two tiers (Ligat Ha'Al and Liga Leumit) use expensive commercial scouting platforms, lower senior leagues (Tiers 3–5) and U19 youth leagues have zero automated analytics. Because all 10 target leagues share standardized IFA URL patterns (`football.org.il/leagues/league/?league_id=<ID>&season_id=<SEASON>`), a single parameterized ingestion and warehousing pipeline covers the entire ecosystem.
+* **Core Value Proposition:** While Israel's top two tiers (Ligat Ha'Al and Liga Leumit) use expensive commercial scouting platforms, lower senior leagues (Tiers 3–4) and U19 youth leagues have zero automated analytics. Because all 8 target leagues share standardized IFA URL patterns (`football.org.il/leagues/league/?league_id=<ID>&season_id=<SEASON>`), a single parameterized ingestion and warehousing pipeline covers the entire ecosystem.
 * **Portfolio & Engineering Goal:** Demonstrate senior-level data engineering and warehousing practices—decoupled cloud lakehouse storage, Kimball Star Schema modeling, SCD Type 2 transfer history, idempotent `MERGE` loads, automated `dbt` data quality testing, lineage documentation, and pipeline observability.
 
 ---
 
-## 2. Target Scope: The 10 Israeli Leagues
+## 2. Target Scope: The 8 Israeli Leagues
 
-All ingestion and transformation pipelines must be parameterized via `config/leagues.yaml` covering these 10 leagues:
+All ingestion and transformation pipelines must be parameterized via `config/leagues.yaml` covering these 8 leagues:
 
 | # | League Name (English) | Official IFA Name (Hebrew) | Tier / Category | Region |
 | :--- | :--- | :--- | :--- | :--- |
@@ -29,8 +29,6 @@ All ingestion and transformation pipelines must be parameterized via `config/lea
 | **6** | Liga Bet South B | ליגה ב' דרום ב' | Senior Tier 4 | South |
 | **7** | Liga Leumit LaNoar North | ליגה לאומית לנוער צפון | U19 Tier 2 | North |
 | **8** | Liga Leumit LaNoar South | ליגה לאומית לנוער דרום | U19 Tier 2 | South |
-| **9** | Liga Gimel Central | ליגה ג' מרכז | Senior Tier 5 | Central |
-| **10** | Liga Gimel South | ליגה ג' דרום | Senior Tier 5 | South |
 
 ---
 
@@ -61,7 +59,7 @@ All ingestion and transformation pipelines must be parameterized via `config/lea
 * **Testing & Lineage:** Full `schema.yml` constraints (`unique`, `not_null`, `relationships`, `accepted_values`), singular SQL tests (`18 <= squad_rows_per_match <= 32`, `0 <= minutes_played <= 120`), and `dbt docs generate` for the DAG lineage site.
 
 ### Layer 4: Intelligence, UI & Orchestration
-* **AI Scouting Analyst (`src/reporting/scout_digest.py`):** Queries top 15 players from `mart_breakout_prospects`, generates strictly grounded 2-sentence Hebrew scouting notes via the **Anthropic Claude API** (zero hallucinated traits), and renders an RTL HTML/PDF digest (`dir="rtl"`) + WhatsApp text summary.
+* **Scouting Digest (`src/reporting/scout_digest.py`):** Queries top 15 players from `mart_breakout_prospects`, generates deterministic, strictly grounded 2-sentence Hebrew scouting notes, and renders an RTL HTML/PDF digest (`dir="rtl"`) + WhatsApp text summary.
 * **Interactive Explorer (`app.py`):** 3-tab **Streamlit** app deployed to Streamlit Community Cloud: (1) Breakout Radar, (2) Player Deep-Dive & SCD2 Transfer Timeline, and (3) Pipeline & Warehouse Health (`etl_run_logs` + `dbt` test status).
 * **CI/CD (`.github/workflows/weekly_scout_sync.yml`):** Runs Saturday 23:30 IST & Sunday 07:00 IST (`ifa_crawler.py --lookback-days 7` → `player_enricher.py` → `dbt build` → gated `scout_digest.py`).
 
@@ -74,14 +72,14 @@ il-scout-engine/
 ├── CONTEXT.md                  # This architecture & convention reference
 ├── pyproject.toml              # Managed with uv
 ├── config/
-│   └── leagues.yaml            # 10 target IFA leagues
+│   └── leagues.yaml            # 8 target IFA leagues
 ├── docs/
 │   └── architecture.md         # Mermaid Star Schema ERD
 ├── src/
 │   ├── schemas.py              # Pydantic v2 data contracts
 │   ├── parsers/                # HTML/DOM parsers (selectolax / bs4)
 │   ├── ingest/                 # Async Playwright crawler & player enricher
-│   ├── reporting/              # Claude API digest & Jinja2 RTL templates
+│   ├── reporting/              # Grounded digest & Jinja2 RTL templates
 │   └── utils/                  # Run logger & R2/S3 helpers
 ├── dbt_project/
 │   ├── dbt_project.yml
@@ -102,5 +100,5 @@ il-scout-engine/
 1. **Strict Type & Schema Enforcement:** All scraped data must pass `Pydantic` v2 validation before touching Parquet.
 2. **Idempotency Everywhere:** Re-running ingestion or `dbt build` for the same matchweek must never duplicate rows.
 3. **Hebrew & RTL Safety:** Always use UTF-8, normalize Hebrew club names in Silver, and set `dir="rtl"` in HTML/Streamlit components displaying Hebrew text.
-4. **Zero-Hallucination AI Reporting:** Claude scouting blurbs must only cite metrics present in the queried Gold JSON payload.
-5. **No Hardcoded Secrets:** All API keys (`ANTHROPIC_API_KEY`, `MOTHERDUCK_TOKEN`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`) must be read from environment variables or `st.secrets`.
+4. **Zero-Hallucination Reporting:** Scouting notes must only cite verified metrics from the Gold layer.
+5. **No Hardcoded Secrets:** All tokens/keys (`MOTHERDUCK_TOKEN`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`) must be read from environment variables or `st.secrets`.

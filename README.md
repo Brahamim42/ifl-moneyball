@@ -7,16 +7,15 @@
 [![DuckDB](https://img.shields.io/badge/warehouse-DuckDB%20%7C%20MotherDuck-FFF000.svg?logo=duckdb)](https://duckdb.org/)
 [![Playwright](https://img.shields.io/badge/crawler-Playwright%20Async-2EAD33.svg?logo=playwright)](https://playwright.dev/)
 [![Streamlit](https://img.shields.io/badge/explorer-Streamlit%20RTL-FF4B4B.svg?logo=streamlit)](app.py)
-[![Claude AI](https://img.shields.io/badge/AI%20Analyst-Claude%203.5%20Haiku-D97706.svg?logo=anthropic)](src/reporting/scout_digest.py)
 
-> An end-to-end, production-grade **Data Engineering & Lakehouse Scouting Platform** (and solo micro-SaaS) that discovers and tracks undervalued U21/U23 breakout football prospects across Israel's lower senior tiers (Liga Alef, Liga Bet, Liga Gimel) and top youth divisions (Liga Leumit LaNoar).
+> An end-to-end, production-grade **Data Engineering & Lakehouse Scouting Platform** (and solo micro-SaaS) that discovers and tracks undervalued U21/U23 breakout football prospects across Israel's lower senior tiers (Liga Alef, Liga Bet) and top youth divisions (Liga Leumit LaNoar).
 
 ---
 
 ## 📌 Executive Summary & The Business Problem
 
 ### The Israeli Football Scouting Void
-In professional Israeli football, clubs in the top two divisions (**Ligat Ha'Al** and **Liga Leumit**) rely on expensive commercial scouting platforms (Wyscout, InStat / Hudl). However, tiers 3 through 5 (**Liga Alef**, **Liga Bet**, and **Liga Gimel**) along with the U19 youth leagues (**Liga Leumit LaNoar**) have **virtually zero automated data infrastructure or performance analytics**.
+In professional Israeli football, clubs in the top two divisions (**Ligat Ha'Al** and **Liga Leumit**) rely on expensive commercial scouting platforms (Wyscout, InStat / Hudl). However, tiers 3 and 4 (**Liga Alef** and **Liga Bet**) along with the U19 youth leagues (**Liga Leumit LaNoar**) have **virtually zero automated data infrastructure or performance analytics**.
 
 This data void creates significant inefficiencies:
 * **Overlooked Breakout Prospects:** High-upside U19/U21 players playing senior football in Tier 3–5 or dominating youth divisions remain invisible to professional clubs and scouting agencies until they are older or priced up.
@@ -25,30 +24,28 @@ This data void creates significant inefficiencies:
 
 ### The Solution: `il-scout-engine`
 `il-scout-engine` democratizes lower-tier scouting by turning the IFA portal into a **zero-cost, decoupled cloud lakehouse**:
-1. **Automated Ingestion (Bronze):** Async Playwright crawls all 10 target divisions, enforces strict Pydantic v2 data contracts, maintains an idempotent match watermark with lookback windows, and stores immutable Hive-partitioned Parquet files backed up to Cloudflare R2 / AWS S3.
+1. **Automated Ingestion (Bronze):** Async Playwright crawls all 8 target divisions, enforces strict Pydantic v2 data contracts, maintains an idempotent match watermark with lookback windows, and stores immutable Hive-partitioned Parquet files backed up to Cloudflare R2 / AWS S3.
 2. **Kimball Star Schema & SCD Type 2 (Silver):** DuckDB / MotherDuck orchestrated by `dbt-duckdb` models match appearances and in-game events into clean facts and dimensions, featuring **Slowly Changing Dimensions (SCD Type 2)** to accurately preserve historical club affiliations across mid-season transfers.
 3. **Advanced Scouting Marts (Gold):** Computes rolling 5-match window metrics, Non-Penalty Goals per 90 (`npg_per_90`), team goal share (`team_goal_share_pct`), league Z-Scores (`league_z_score`), scout flags (`is_u21_ironman`, `is_sudden_role_breakout`, `is_youth_senior_callup`), and a weighted **`breakout_index` (0–100)**.
-4. **AI Scouting Analyst & UI (Intelligence):** Grounded Anthropic Claude AI generates strictly fact-based Hebrew scouting notes delivered in an RTL HTML Sunday Digest and WhatsApp summaries, while an interactive 3-tab **Streamlit Explorer** gives scouts immediate talent discovery.
+4. **Scouting Digest & UI (Intelligence):** Generates strictly fact-based Hebrew scouting notes delivered in an RTL HTML Sunday Digest and WhatsApp summaries, while an interactive 3-tab **Streamlit Explorer** gives scouts immediate talent discovery.
 5. **CI/CD & Observability:** GitHub Actions runs weekend cron syncs, dispatches failure webhook alerts (Telegram/email), and continuously publishes `dbt docs` lineage graphs to GitHub Pages.
 
 ---
 
-## 🏆 Target Scope: The 10 IFA Leagues
+## 🏆 Target Scope: The 8 IFA Leagues
 
-All crawler and warehouse logic is parameterized via [`config/leagues.yaml`](config/leagues.yaml) across 10 official IFA divisions:
+All crawler and warehouse logic is parameterized via [`config/leagues.yaml`](config/leagues.yaml) across 8 official IFA divisions:
 
 | # | Division (English) | Official IFA Name (Hebrew) | Tier / Category | Region | Standard URL Pattern |
 | :-: | :--- | :--- | :--- | :--- | :--- |
-| **1** | **Liga Alef North** | ליגה א' צפון | Senior Tier 3 | North | `league_id=231` |
-| **2** | **Liga Alef South** | ליגה א' דרום | Senior Tier 3 | South | `league_id=232` |
-| **3** | **Liga Bet North A** | ליגה ב' צפון א' | Senior Tier 4 | North | `league_id=233` |
-| **4** | **Liga Bet North B** | ליגה ב' צפון ב' | Senior Tier 4 | North | `league_id=234` |
-| **5** | **Liga Bet South A** | ליגה ב' דרום א' | Senior Tier 4 | South | `league_id=235` |
-| **6** | **Liga Bet South B** | ליגה ב' דרום ב' | Senior Tier 4 | South | `league_id=236` |
-| **7** | **Liga Leumit LaNoar North** | ליגה לאומית לנוער צפון | U19 Tier 2 | North | `league_id=240` |
-| **8** | **Liga Leumit LaNoar South** | ליגה לאומית לנוער דרום | U19 Tier 2 | South | `league_id=241` |
-| **9** | **Liga Gimel Central** | ליגה ג' מרכז | Senior Tier 5 | Central | `league_id=245` |
-| **10** | **Liga Gimel South** | ליגה ג' דרום | Senior Tier 5 | South | `league_id=247` |
+| **1** | **Liga Alef North** | ליגה א' צפון | Senior Tier 3 | North | `league_id=61` |
+| **2** | **Liga Alef South** | ליגה א' דרום | Senior Tier 3 | South | `league_id=62` |
+| **3** | **Liga Bet North A** | ליגה ב' צפון א' | Senior Tier 4 | North | `league_id=71` |
+| **4** | **Liga Bet North B** | ליגה ב' צפון ב' | Senior Tier 4 | North | `league_id=72` |
+| **5** | **Liga Bet South A** | ליגה ב' דרום א' | Senior Tier 4 | South | `league_id=73` |
+| **6** | **Liga Bet South B** | ליגה ב' דרום ב' | Senior Tier 4 | South | `league_id=74` |
+| **7** | **Liga Leumit LaNoar North** | ליגה לאומית לנוער צפון | U19 Tier 2 | North | `league_id=102` |
+| **8** | **Liga Leumit LaNoar South** | ליגה לאומית לנוער דרום | U19 Tier 2 | South | `league_id=103` |
 
 ---
 
@@ -104,10 +101,10 @@ The system follows a modern **Medallion Lakehouse Architecture** (Bronze ➔ Sil
                     ┌───────────────────────┴───────────────────────┐
                     ▼                                               ▼
 ┌───────────────────────────────────────┐       ┌───────────────────────────────────────┐
-│ LAYER 4A: AI SCOUTING ANALYST         │       │ LAYER 4B: STREAMLIT EXPLORER UI       │
+│ LAYER 4A: SCOUTING DIGEST             │       │ LAYER 4B: STREAMLIT EXPLORER UI       │
 │                                       │       │                                       │
-│ • Anthropic Claude 3.5 Haiku API      │       │ • Interactive 3-Tab RTL Hebrew App    │
-│ • 100% Grounded (Zero Hallucination)  │       │ • Tab 1: Breakout Radar & Filters     │
+│ • Deterministic Grounded Hebrew Notes │       │ • Interactive 3-Tab RTL Hebrew App    │
+│ • 100% Metrics-Driven (No LLM)        │       │ • Tab 1: Breakout Radar & Filters     │
 │ • 2-sentence Hebrew scouting blurbs   │       │ • Tab 2: Player Deep-Dive & SCD2 Timeline│
 │ • sunday_digest.html (RTL responsive) │       │ • Tab 3: Pipeline & Warehouse Health  │
 │ • whatsapp_digest.txt (mobile digest) │       │ • Instant CSV Export (UTF-8 BOM)      │
@@ -263,22 +260,15 @@ Club names in Israel are frequently entered with variable prefixes and commercia
 
 ---
 
-## 🎯 Gold Mart Metrics & AI Scouting Analyst
+## 🎯 Gold Mart Metrics & Scouting Digest
 
 ### Composite Breakout Index Formula
-Prospects in [`mart_breakout_prospects`](dbt_project/models/gold/mart_breakout_prospects.sql) are filtered for `age <= 23` and `minutes_played >= 270`, computing a **Breakout Index (0–100)**:
+Prospects in [`mart_breakout_prospects`](dbt_project/models/gold/mart_breakout_prospects.sql) are filtered for `minutes_played >= 45`, computing a **Breakout Index (0–100)** from `is_u21_ironman`, `is_sudden_role_breakout`, `is_youth_senior_callup`, `league_z_score`, and `team_goal_share_pct`.
 
-$$\text{Breakout Index} = \min\left(100,\; \left( \text{Rolling NPG/90} \times 30 \right) + \left( \text{Goal Share \%} \times 0.25 \right) + \left( \text{Minutes Score} \right) + \text{Bonus Tags} \right)$$
-
-* **`is_u21_ironman` (+10 pts):** Under-21 player completing $\ge 80\%$ of available senior league minutes.
-* **`is_sudden_role_breakout` (+15 pts):** Bench player promoted to consecutive starting roles or scoring in consecutive substitute appearances.
-* **`is_youth_senior_callup` (+15 pts):** Registered U19 player drafted into senior lower-league matches.
-
-### Grounded Claude AI Blurb Engine
-To eliminate LLM hallucinations, [`src/reporting/scout_digest.py`](src/reporting/scout_digest.py) enforces a **Zero-Hallucination Policy**:
-* Claude 3.5 Haiku is injected only with the exact JSON metrics queried from the Gold warehouse.
-* Subjective adjectives ("speedy", "great header", "dominant playmaker") are strictly forbidden by system prompt guardrails.
-* Outputs **exactly 2 sentences** in professional Hebrew: Sentence 1 details hard statistical output; Sentence 2 contextualizes the player's breakout tag, league Z-score, and Breakout Index.
+### Grounded Hebrew Scouting Notes
+[`src/reporting/scout_digest.py`](src/reporting/scout_digest.py) generates deterministic, **100% numbers-driven** 2-sentence Hebrew scouting notes directly from the Gold warehouse metrics (zero external LLM calls or hallucinated traits):
+* Sentence 1 details hard statistical output (`goals`, `minutes_played`, `team_goal_share_pct`, `npg_per_90`).
+* Sentence 2 contextualizes the player's breakout tags, `league_z_score`, and `breakout_index`.
 
 ```
 ⚽ דוח סקאוטינג לדוגמה (Sunday Digest):
@@ -394,7 +384,7 @@ dbt test
 ```
 
 ### 2. Pytest Unit & Integration Tests (43 Tests)
-Covers DOM parser edge cases, Hebrew date/minute tokenization, match watermarking idempotency, player bio cache change detection, and Claude prompt formatting.
+Covers DOM parser edge cases, Hebrew date/minute tokenization, match watermarking idempotency, player bio cache change detection, and grounded digest formatting.
 
 ```bash
 pytest
@@ -441,9 +431,6 @@ DUCKDB_PATH=data/silver/scout_warehouse.duckdb
 # Optional: Cloud MotherDuck production token
 # MOTHERDUCK_TOKEN=your_token_here
 
-# Optional: Anthropic Claude API (generates live AI blurbs; offline fallback available)
-# ANTHROPIC_API_KEY=your_key_here
-
 # Optional: Cloudflare R2 backup credentials
 # R2_ACCESS_KEY_ID=...
 # R2_SECRET_ACCESS_KEY=...
@@ -454,7 +441,7 @@ DUCKDB_PATH=data/silver/scout_warehouse.duckdb
 # Fast test run (limits crawl to 2 games per league)
 python src/ingest/ifa_crawler.py --lookback-days 7 --dry-run
 
-# Full crawl of all 10 divisions
+# Full crawl of all 8 divisions
 python src/ingest/ifa_crawler.py --lookback-days 7
 ```
 
@@ -472,10 +459,6 @@ cd ..
 
 ### 7. Generate the Sunday Scout Digest
 ```bash
-# Generate digest with offline heuristic notes (no API key required)
-python src/reporting/scout_digest.py --region All --dry-run
-
-# Or generate with live Claude 3.5 Haiku API (requires ANTHROPIC_API_KEY)
 python src/reporting/scout_digest.py --region All
 ```
 Outputs generated in `output/`:
@@ -498,7 +481,7 @@ il-scout-engine/
 │   └── workflows/
 │       └── weekly_scout_sync.yml   # Weekend cron sync, failure alerts & GitHub Pages deployment
 ├── config/
-│   └── leagues.yaml                # 10 target IFA divisions metadata & URLs
+│   └── leagues.yaml                # 8 target IFA divisions metadata & URLs
 ├── data/
 │   ├── bronze/                     # Hive-partitioned Parquet datasets
 │   │   ├── season_id=*/league_id=*/matches.parquet
@@ -531,7 +514,7 @@ il-scout-engine/
 │   ├── parsers/
 │   │   └── ifa_parser.py           # Lexbor fast HTML game & player DOM parser
 │   ├── reporting/
-│   │   └── scout_digest.py         # Claude AI grounded scouting analyst
+│   │   └── scout_digest.py         # Grounded Hebrew scouting digest generator
 │   ├── schemas.py                  # Pydantic v2 data contracts & PyArrow schemas
 │   └── utils/
 │       ├── run_logger.py           # Structured ETL audit logging
@@ -555,7 +538,7 @@ il-scout-engine/
 | **Idempotent Ingestion** | Composite key deduplication + match watermarking with `--lookback-days 7` | Safeguards against duplicate records while capturing late statistical corrections made by IFA referees. |
 | **Mid-Season Club Transfers** | dbt snapshots implementing **SCD Type 2** (`check` strategy on team/league) | Guarantees that historical goals and minutes always map to the club a player represented on matchday. |
 | **Messy Hebrew Text** | Modular dbt macro normalizing prefixes (`הפועל`, `מכבי`, `מ.ס.`) and sponsor names | Ensures consistent join keys across disparate match sheets and player profiles. |
-| **AI Reliability** | Strict structured JSON injection + 2-sentence system prompt guardrails | Prevents LLM hallucinations, ensuring 100% of reported scouting traits are grounded in verified metrics. |
+| **Deterministic Reporting** | Grounded 2-sentence Hebrew template engine over Gold metrics | Guarantees 100% factual, zero-hallucination scouting notes with zero external LLM cost or latency. |
 | **Pipeline Reliability** | 110 automated dbt schema & SQL singular tests + webhook failure alerts | Prevents bad data from reaching the Gold layer, immediately alerting stakeholders on regression. |
 
 ---
