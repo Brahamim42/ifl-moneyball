@@ -7,8 +7,9 @@
 [![DuckDB](https://img.shields.io/badge/warehouse-DuckDB%20%7C%20MotherDuck-FFF000.svg?logo=duckdb)](https://duckdb.org/)
 [![Playwright](https://img.shields.io/badge/crawler-Playwright%20Async-2EAD33.svg?logo=playwright)](https://playwright.dev/)
 [![Streamlit](https://img.shields.io/badge/explorer-Streamlit%20RTL-FF4B4B.svg?logo=streamlit)](app.py)
+[![Claude AI](https://img.shields.io/badge/AI%20Analyst-Claude%203.5%20Haiku-D97706.svg?logo=anthropic)](src/reporting/scout_digest.py)
 
-> An end-to-end, **Data Engineering & Lakehouse Scouting Platform** that discovers and tracks undervalued U21/U23 breakout football prospects across Israel's lower senior tiers (Liga Alef, Bet, Gimel) and top youth divisions (Liga Leumit LaNoar).
+> An end-to-end, production-grade **Data Engineering & Lakehouse Scouting Platform** (and solo micro-SaaS) that discovers and tracks undervalued U21/U23 breakout football prospects across Israel's lower senior tiers (Liga Alef, Liga Bet, Liga Gimel) and top youth divisions (Liga Leumit LaNoar).
 
 ---
 
@@ -27,7 +28,8 @@ This data void creates significant inefficiencies:
 1. **Automated Ingestion (Bronze):** Async Playwright crawls all 10 target divisions, enforces strict Pydantic v2 data contracts, maintains an idempotent match watermark with lookback windows, and stores immutable Hive-partitioned Parquet files backed up to Cloudflare R2 / AWS S3.
 2. **Kimball Star Schema & SCD Type 2 (Silver):** DuckDB / MotherDuck orchestrated by `dbt-duckdb` models match appearances and in-game events into clean facts and dimensions, featuring **Slowly Changing Dimensions (SCD Type 2)** to accurately preserve historical club affiliations across mid-season transfers.
 3. **Advanced Scouting Marts (Gold):** Computes rolling 5-match window metrics, Non-Penalty Goals per 90 (`npg_per_90`), team goal share (`team_goal_share_pct`), league Z-Scores (`league_z_score`), scout flags (`is_u21_ironman`, `is_sudden_role_breakout`, `is_youth_senior_callup`), and a weighted **`breakout_index` (0–100)**.
-4. **CI/CD & Observability:** GitHub Actions runs weekend cron syncs, dispatches failure webhook alerts (Telegram/email), and continuously publishes `dbt docs` lineage graphs to GitHub Pages.
+4. **AI Scouting Analyst & UI (Intelligence):** Grounded Anthropic Claude AI generates strictly fact-based Hebrew scouting notes delivered in an RTL HTML Sunday Digest and WhatsApp summaries, while an interactive 3-tab **Streamlit Explorer** gives scouts immediate talent discovery.
+5. **CI/CD & Observability:** GitHub Actions runs weekend cron syncs, dispatches failure webhook alerts (Telegram/email), and continuously publishes `dbt docs` lineage graphs to GitHub Pages.
 
 ---
 
@@ -47,6 +49,70 @@ All crawler and warehouse logic is parameterized via [`config/leagues.yaml`](con
 | **8** | **Liga Leumit LaNoar South** | ליגה לאומית לנוער דרום | U19 Tier 2 | South | `league_id=241` |
 | **9** | **Liga Gimel Central** | ליגה ג' מרכז | Senior Tier 5 | Central | `league_id=245` |
 | **10** | **Liga Gimel South** | ליגה ג' דרום | Senior Tier 5 | South | `league_id=247` |
+
+---
+
+## 🏗️ End-to-End Lakehouse Architecture
+
+The system follows a modern **Medallion Lakehouse Architecture** (Bronze ➔ Silver ➔ Gold ➔ Intelligence):
+
+```
+                     ┌──────────────────────────────────────────────┐
+                     │    IFA Portal (www.football.org.il)          │
+                     │  - Matches, Round Ajax Lists, Player Bios    │
+                     └──────────────────────┬───────────────────────┘
+                                            │
+                                            ▼  Async Playwright + selectolax + Pydantic v2
+┌───────────────────────────────────────────────────────────────────────────────────────────┐
+│ LAYER 1: BRONZE (Immutable Hive-Partitioned Parquet)                                      │
+│                                                                                           │
+│  • Storage: data/bronze/season_id=<ID>/league_id=<ID>/matches.parquet                     │
+│                        data/bronze/season_id=<ID>/league_id=<ID>/appearances.parquet      │
+│  • Cloud Mirror: Cloudflare R2 / AWS S3 via boto3 / DuckDB httpfs                         │
+│  • Watermarking: Incremental skip of existing match_ids; --lookback-days 7 for stat edits │
+│  • Bio Cache: data/bronze/players/bronze_players.parquet (timestamped player snapshots)   │
+│  • Audit Trail: data/bronze/etl_run_logs.parquet (run_id, timing, row counts, errors)     │
+└───────────────────────────────────────────┬───────────────────────────────────────────────┘
+                                            │
+                                            ▼  dbt-duckdb (staging views over Parquet)
+┌───────────────────────────────────────────────────────────────────────────────────────────┐
+│ LAYER 2: SILVER (Kimball Star Schema Data Warehouse)                                      │
+│                                                                                           │
+│  • Engine: DuckDB 2.0 (local development) / MotherDuck (cloud production)                 │
+│  • Facts:                                                                                 │
+│      - fact_match_appearances (Grain: match_id x player_id; calculated minutes_played)    │
+│      - fact_match_events      (Grain: match_id x event_seq; goals, cards, substitutions)  │
+│  • Dimensions:                                                                            │
+│      - dim_players & snap_players_scd2 (SCD Type 2 tracking club & league transfers)      │
+│      - dim_teams (Hebrew normalization macro: מ.ס./הפועל/מכבי prefix & sponsor cleanup)    │
+│      - dim_leagues & dim_dates (full calendar dates + weekend matchday flags)             │
+│  • Loading Strategy: Incremental MERGE on surrogate keys                                  │
+└───────────────────────────────────────────┬───────────────────────────────────────────────┘
+                                            │
+                                            ▼  dbt Transformations & Window Functions
+┌───────────────────────────────────────────────────────────────────────────────────────────┐
+│ LAYER 3: GOLD (Analytical & Scouting Marts)                                               │
+│                                                                                           │
+│  • mart_player_season_stats: Season aggregates per (player_id, season_id, league_id)       │
+│  • mart_breakout_prospects:                                                               │
+│      - 5-match rolling window: npg_per_90, team_goal_share_pct, league_z_score            │
+│      - Scout Tags: is_u21_ironman, is_sudden_role_breakout, is_youth_senior_callup         │
+│      - Breakout Index (0–100 composite ranking)                                           │
+│  • Quality Gates: 110 automated dbt schema tests + singular SQL constraint checks         │
+└───────────────────────────────────────────┬───────────────────────────────────────────────┘
+                                            │
+                    ┌───────────────────────┴───────────────────────┐
+                    ▼                                               ▼
+┌───────────────────────────────────────┐       ┌───────────────────────────────────────┐
+│ LAYER 4A: AI SCOUTING ANALYST         │       │ LAYER 4B: STREAMLIT EXPLORER UI       │
+│                                       │       │                                       │
+│ • Anthropic Claude 3.5 Haiku API      │       │ • Interactive 3-Tab RTL Hebrew App    │
+│ • 100% Grounded (Zero Hallucination)  │       │ • Tab 1: Breakout Radar & Filters     │
+│ • 2-sentence Hebrew scouting blurbs   │       │ • Tab 2: Player Deep-Dive & SCD2 Timeline│
+│ • sunday_digest.html (RTL responsive) │       │ • Tab 3: Pipeline & Warehouse Health  │
+│ • whatsapp_digest.txt (mobile digest) │       │ • Instant CSV Export (UTF-8 BOM)      │
+└───────────────────────────────────────┘       └───────────────────────────────────────┘
+```
 
 ---
 

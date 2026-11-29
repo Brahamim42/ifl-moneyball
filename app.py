@@ -263,20 +263,6 @@ def get_db_connection() -> Tuple[duckdb.DuckDBPyConnection, str]:
 # 3. DATA LOADING HELPERS
 # -----------------------------------------------------------------------------
 @st.cache_data(ttl=60)
-def load_leagues_catalog(_con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    """Load configured divisions from dim_leagues so all target leagues appear in filters."""
-    try:
-        tables = [r[0] for r in _con.execute("SHOW TABLES").fetchall()]
-        if "dim_leagues" not in tables:
-            return pd.DataFrame()
-        return _con.execute(
-            "SELECT league_id, league_name_en, league_name_he, tier, region FROM dim_leagues"
-        ).df()
-    except Exception:
-        return pd.DataFrame()
-
-
-@st.cache_data(ttl=60)
 def load_prospects_data(_con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     """Load and join breakout prospects with dimensional attributes."""
     try:
@@ -464,7 +450,6 @@ def load_dbt_test_status() -> Dict[str, Any]:
 # -----------------------------------------------------------------------------
 con, connection_label = get_db_connection()
 df_prospects_all = load_prospects_data(con)
-df_leagues_catalog = load_leagues_catalog(con)
 
 # -----------------------------------------------------------------------------
 # 5. SIDEBAR FILTERS
@@ -475,13 +460,10 @@ with st.sidebar:
     st.markdown("---")
 
     if not df_prospects_all.empty:
-        # League Filter (include all configured dim_leagues so empty leagues still appear)
-        leagues_source = (
-            df_leagues_catalog["league_name_he"].dropna().tolist()
-            if not df_leagues_catalog.empty and "league_name_he" in df_leagues_catalog.columns
-            else []
-        ) + df_prospects_all["league_name_he"].dropna().tolist()
-        leagues_list = sorted({l for l in leagues_source if l})
+        # League Filter
+        leagues_list = sorted([
+            l for l in df_prospects_all["league_name_he"].dropna().unique().tolist() if l
+        ])
         selected_leagues = st.multiselect(
             "🏆 ליגה (League)",
             options=leagues_list,
@@ -490,12 +472,9 @@ with st.sidebar:
         )
 
         # Tier Filter
-        tiers_source = (
-            df_leagues_catalog["tier"].dropna().tolist()
-            if not df_leagues_catalog.empty and "tier" in df_leagues_catalog.columns
-            else []
-        ) + df_prospects_all["tier"].dropna().tolist()
-        tiers_list = sorted({t for t in tiers_source if t})
+        tiers_list = sorted([
+            t for t in df_prospects_all["tier"].dropna().unique().tolist() if t
+        ])
         selected_tiers = st.multiselect(
             "📊 דרג / קטגוריה (Tier)",
             options=tiers_list,
@@ -504,14 +483,9 @@ with st.sidebar:
         )
 
         # Region Filter (North / South / All)
-        regions_source = (
-            df_leagues_catalog["region"].dropna().tolist()
-            if not df_leagues_catalog.empty and "region" in df_leagues_catalog.columns
-            else []
-        ) + df_prospects_all["region"].dropna().tolist()
-        regions_list = ["הכל (כל האזורים)"] + sorted({
-            r for r in regions_source if r and r != "Unknown"
-        })
+        regions_list = ["הכל (כל האזורים)"] + sorted([
+            r for r in df_prospects_all["region"].dropna().unique().tolist() if r and r != "Unknown"
+        ])
         selected_region = st.selectbox(
             "🗺️ מחוז גיאוגרפי (Region)",
             options=regions_list,
