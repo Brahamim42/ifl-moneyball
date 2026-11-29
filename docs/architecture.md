@@ -39,7 +39,7 @@ The system implements a decoupled cloud lakehouse architecture spanning four dis
              ▼
 ┌───────────────────────────────────────────────────────────┐
 │ Layer 4: Consumption & Intelligence                       │
-│ • AI Analyst: Anthropic Claude grounded scouting digest   │
+│ • Scout Digest: Deterministic grounded RTL scouting digest│
 │ • Streamlit Explorer: Radar, SCD2 transfer timeline, logs │
 └───────────────────────────────────────────────────────────┘
 ```
@@ -69,7 +69,7 @@ The Silver warehouse transforms raw Bronze match and player data into a clean, q
    * **Normalization:** Standardized via macros stripping common Hebrew prefixes (`מ.ס.`, `מ.כ.`, `עירוני`, `הפועל`, `מכבי`, `בית"ר`) and commercial sponsor suffixes.
 3. **`dim_leagues`**:
    * **Grain:** `league_id`
-   * **Coverage:** Parameterized via `config/leagues.yaml` across the 10 target divisions.
+   * **Coverage:** Parameterized via `config/leagues.yaml` across the 8 target divisions.
 4. **`dim_dates`**:
    * **Grain:** `date_key` (`YYYYMMDD`)
 
