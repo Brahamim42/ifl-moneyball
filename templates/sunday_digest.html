@@ -629,12 +629,6 @@
             <span>🎯</span>
             <span>מוערכים: {{ metadata.total_prospects }} שחקנים</span>
           </div>
-          {% if metadata.model_name %}
-          <div class="pill">
-            <span>🤖</span>
-            <span>מודל AI: {{ metadata.model_name }}</span>
-          </div>
-          {% endif %}
         </div>
       </div>
     </header>
@@ -728,11 +722,11 @@
       </table>
     </div>
 
-    <!-- Section: Detailed Scouting Profiles & AI Notes -->
+    <!-- Section: Detailed Scouting Profiles & Analytical Notes -->
     <div class="section-header">
       <h2 class="section-title">
         <span>🔍</span>
-        פרופיל אנליטי והערות סקאוטינג AI
+        פרופיל אנליטי והערות סקאוטינג
       </h2>
       <span class="pill">ניתוח מעוגן נתונים ללא תכונות מומצאות</span>
     </div>
@@ -820,10 +814,10 @@
           </div>
         </div>
 
-        <!-- AI Blurb -->
+        <!-- Analytical Note -->
         <div class="ai-blurb-box">
           <div class="ai-blurb-header">
-            <span>🤖</span>
+            <span>📋</span>
             <span>הערת סקאוט אנליטית (מעוגנת 100% בנתונים):</span>
           </div>
           <p class="ai-blurb-text">{{ p.ai_blurb }}</p>
