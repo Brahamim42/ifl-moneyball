@@ -275,7 +275,7 @@ class TestLeaguesConfig:
     """Tests ensuring config/leagues.yaml complies with project requirements."""
 
     def test_leagues_yaml_contents(self):
-        """Verify the 10 target lower/youth Israeli leagues are defined."""
+        """Verify the 8 target lower/youth Israeli leagues are defined."""
         config_path = Path("config/leagues.yaml")
         assert config_path.exists(), "config/leagues.yaml must exist"
 
@@ -283,11 +283,11 @@ class TestLeaguesConfig:
             data = yaml.safe_load(f)
 
         leagues_data = data.get("leagues", [])
-        assert len(leagues_data) == 10, f"Expected 10 leagues, found {len(leagues_data)}"
+        assert len(leagues_data) == 8, f"Expected 8 leagues, found {len(leagues_data)}"
 
         # Validate each league with the Pydantic LeagueSeason model
         validated_leagues = [LeagueSeason(**item) for item in leagues_data]
-        assert len(validated_leagues) == 10
+        assert len(validated_leagues) == 8
 
         # Check required leagues presence
         league_names_en = {l.name_en for l in validated_leagues}
@@ -300,11 +300,5 @@ class TestLeaguesConfig:
             "Liga Bet South B",
             "Liga Leumit LaNoar North",
             "Liga Leumit LaNoar South",
-            "Liga Gimel Central",
-            "Liga Gimel South",
         }
         assert expected_names == league_names_en
-
-        gimel_south = next(l for l in validated_leagues if l.league_id == 684)
-        assert gimel_south.name_en == "Liga Gimel South"
-        assert gimel_south.box_id == 20

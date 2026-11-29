@@ -9,16 +9,12 @@ import duckdb
 import pytest
 
 from src.reporting.scout_digest import (
-    CLAUDE_SYSTEM_PROMPT,
-    DEFAULT_MODEL,
     REGION_NAMES_HE,
     export_pdf_digest,
     export_whatsapp_digest,
-    extract_player_metrics_for_llm,
     fetch_top_prospects,
-    generate_grounded_blurb_fallback,
+    generate_grounded_blurb,
     generate_scouting_blurbs,
-    generate_single_player_blurb,
     get_duckdb_connection,
     render_html_digest,
     run_digest,
@@ -48,8 +44,7 @@ def mock_warehouse_con() -> duckdb.DuckDBPyConnection:
         (61, 28, 'Liga Alef North', 'ליגה א'' צפון', 'Senior Tier 3', 'Senior', 'North'),
         (62, 28, 'Liga Alef South', 'ליגה א'' דרום', 'Senior Tier 3', 'Senior', 'South'),
         (71, 28, 'Liga Bet North A', 'ליגה ב'' צפון א''', 'Senior Tier 4', 'Senior', 'North'),
-        (73, 28, 'Liga Bet South A', 'ליגה ב'' דרום א''', 'Senior Tier 4', 'Senior', 'South'),
-        (89, 28, 'Liga Gimel Central', 'ליגה ג'' מרכז', 'Senior Tier 5', 'Senior', 'Central');
+        (73, 28, 'Liga Bet South A', 'ליגה ב'' דרום א''', 'Senior Tier 4', 'Senior', 'South');
     """)
 
     # Create mart_breakout_prospects
@@ -111,7 +106,7 @@ def mock_warehouse_con() -> duckdb.DuckDBPyConnection:
         ('k14', 114, 28, 73, 'דור כרמי', 514, 'בית''ר קריית גת', 'Liga Bet South A', 'Senior Tier 4', 'Senior', '2004-01-25', 20, true, true, 5, 4, 1, 390, 2, 0.46, 7, 28.6, 78.0, 390, 2, 0.46, 1.15, 1.00, false, false, false, 60.5, current_timestamp),
         ('k15', 115, 28, 61, 'יואב ארצי', 515, 'הפועל רעננה', 'Liga Alef North', 'Senior Tier 3', 'Senior', '2005-03-12', 19, true, true, 5, 4, 1, 380, 2, 0.47, 8, 25.0, 76.0, 380, 1, 0.24, 1.05, 0.90, false, false, false, 58.0, current_timestamp),
         ('k16', 116, 28, 62, 'ניב סגל', 516, 'שמשון תל אביב', 'Liga Alef South', 'Senior Tier 3', 'Senior', '2004-07-07', 20, true, true, 5, 4, 1, 360, 1, 0.25, 6, 16.7, 72.0, 360, 1, 0.25, 0.80, 0.60, false, false, false, 54.0, current_timestamp),
-        ('k17', 117, 28, 89, 'עומר רון', 517, 'צעירי לוד', 'Liga Gimel Central', 'Senior Tier 5', 'Senior', '2004-09-18', 20, true, true, 8, 8, 0, 720, 6, 0.75, 16, 37.5, 90.0, 450, 4, 0.80, 2.05, 1.70, false, false, false, 75.0, current_timestamp),
+        ('k17', 117, 28, 73, 'עומר רון', 517, 'צעירי לוד', 'Liga Bet South A', 'Senior Tier 4', 'Senior', '2004-09-18', 20, true, true, 8, 8, 0, 720, 6, 0.75, 16, 37.5, 90.0, 450, 4, 0.80, 2.05, 1.70, false, false, false, 75.0, current_timestamp),
         ('k18', 118, 28, 61, 'תומר שטרן', 518, 'מכבי טמרה', 'Liga Alef North', 'Senior Tier 3', 'Senior', '2005-12-12', 19, true, true, 4, 4, 0, 360, 1, 0.25, 5, 20.0, 90.0, 360, 1, 0.25, 0.70, 0.50, false, false, false, 50.0, current_timestamp),
         ('k19', 119, 28, 62, 'בר סער', 519, 'עירוני מודיעין', 'Liga Alef South', 'Senior Tier 3', 'Senior', '2003-04-01', 21, true, true, 4, 3, 1, 310, 1, 0.29, 6, 16.7, 77.5, 310, 1, 0.29, 0.75, 0.55, false, false, false, 48.0, current_timestamp),
         ('k20', 120, 28, 71, 'הראל דגן', 520, 'הפועל טירת כרמל', 'Liga Bet North A', 'Senior Tier 4', 'Senior', '2005-08-08', 19, true, true, 4, 3, 1, 300, 1, 0.30, 4, 25.0, 75.0, 300, 1, 0.30, 0.80, 0.65, false, false, false, 46.0, current_timestamp);
@@ -121,64 +116,14 @@ def mock_warehouse_con() -> duckdb.DuckDBPyConnection:
 
 
 # =============================================================================
-# 1. System Prompt & Grounding Tests
+# 1. Grounded Scouting Note Tests
 # =============================================================================
 
-class TestSystemPromptAndGrounding:
-    """Verify strict constraints and zero-hallucination rules in system prompt."""
+class TestGroundedScoutingNotes:
+    """Verify deterministic, numbers-driven Hebrew scouting notes."""
 
-    def test_system_prompt_strictly_forbids_invented_traits(self):
-        """Prompt must forbid subjective attributes (quick, vision, clinical, etc.)."""
-        assert "Zero-Hallucination" in CLAUDE_SYSTEM_PROMPT or "אפס המצאות" in CLAUDE_SYSTEM_PROMPT
-        assert "מהיר" in CLAUDE_SYSTEM_PROMPT
-        assert "ראיית משחק" in CLAUDE_SYSTEM_PROMPT
-        assert "סיומת קטלנית" in CLAUDE_SYSTEM_PROMPT
-        assert "2 משפטים" in CLAUDE_SYSTEM_PROMPT
-
-    def test_system_prompt_restricts_to_gold_metrics(self):
-        """Prompt must explicitly list authorized metrics."""
-        assert "minutes_played" in CLAUDE_SYSTEM_PROMPT
-        assert "goals" in CLAUDE_SYSTEM_PROMPT
-        assert "npg_per_90" in CLAUDE_SYSTEM_PROMPT
-        assert "team_goal_share_pct" in CLAUDE_SYSTEM_PROMPT
-        assert "is_u21_ironman" in CLAUDE_SYSTEM_PROMPT
-        assert "Breakout Index" in CLAUDE_SYSTEM_PROMPT
-
-    def test_extract_player_metrics_for_llm_contains_exact_fields(self):
-        """Extracted JSON metrics must match strict data contract."""
-        raw_player = {
-            "player_id": 101,
-            "player_name": "ליאל ישראלי",
-            "team_name": "הפועל מגדל העמק",
-            "league_name_he": "ליגה א' צפון",
-            "region": "North",
-            "age": 19,
-            "minutes_played": 900,
-            "appearances": 10,
-            "starts": 10,
-            "sub_appearances": 0,
-            "goals": 8,
-            "npg_per_90": 0.80,
-            "team_goal_share_pct": 44.4,
-            "total_team_goals": 18,
-            "rolling_goals_5": 5,
-            "rolling_npg_per_90": 1.0,
-            "league_z_score": 2.45,
-            "is_u21_ironman": True,
-            "is_sudden_role_breakout": True,
-            "is_youth_senior_callup": False,
-            "breakout_index": 92.5,
-            "extra_irrelevant_field": "do_not_include",
-        }
-        extracted = extract_player_metrics_for_llm(raw_player)
-        assert extracted["player_id"] == 101
-        assert extracted["player_name"] == "ליאל ישראלי"
-        assert extracted["goals"] == 8
-        assert extracted["is_u21_ironman"] is True
-        assert "extra_irrelevant_field" not in extracted
-
-    def test_generate_grounded_blurb_fallback(self):
-        """Fallback blurb must cite exact numbers and have exactly 2 sentences in Hebrew."""
+    def test_generate_grounded_blurb(self):
+        """Scouting note must cite exact numbers and have exactly 2 sentences in Hebrew."""
         player = {
             "player_name": "ליאל ישראלי",
             "age": 19,
@@ -193,15 +138,36 @@ class TestSystemPromptAndGrounding:
             "is_sudden_role_breakout": True,
             "is_youth_senior_callup": False,
         }
-        note = generate_grounded_blurb_fallback(player)
+        note = generate_grounded_blurb(player)
         assert "ליאל ישראלי" in note
         assert "8 שערים ב-900 דקות משחק" in note
         assert "44.4%" in note
         assert "92.5" in note
         assert "U21 איירונמן" in note
-        # Check that it ends with period and has 2 sentences (separated by period followed by space)
         sentences = [s.strip() for s in re.split(r'\.\s+(?=[א-תA-Z])', note) if s.strip()]
         assert len(sentences) == 2
+
+    def test_generate_scouting_blurbs_populates_all_players(self):
+        """generate_scouting_blurbs populates grounded notes for all players."""
+        players = [{
+            "player_id": 104,
+            "player_name": "יונתן מזרחי",
+            "age": 21,
+            "goals": 7,
+            "minutes_played": 810,
+            "npg_per_90": 0.78,
+            "team_goal_share_pct": 35.0,
+            "team_name": "הפועל הרצליה",
+            "breakout_index": 81.0,
+            "league_z_score": 2.2,
+            "is_u21_ironman": False,
+            "is_sudden_role_breakout": True,
+            "is_youth_senior_callup": False,
+        }]
+
+        result = generate_scouting_blurbs(players=players)
+        assert "יונתן מזרחי" in result[0]["ai_blurb"]
+        assert "7 שערים ב-810 דקות" in result[0]["ai_blurb"]
 
 
 # =============================================================================
@@ -253,143 +219,7 @@ class TestDuckDBQueryAndRegionFilter:
 
 
 # =============================================================================
-# 3. Anthropic Claude API Mock & JSON Blurb Generation Tests
-# =============================================================================
-
-class TestAnthropicClaudeScoutingBlurbs:
-    """Verify integration with Claude API using a mocked client."""
-
-    def test_generate_scouting_blurbs_batch_success(self):
-        """Claude API returns valid structured JSON mapping player_id to 2-sentence Hebrew note."""
-        players = [
-            {
-                "player_id": 101,
-                "player_name": "ליאל ישראלי",
-                "team_name": "הפועל מגדל העמק",
-                "league_name_he": "ליגה א' צפון",
-                "region": "North",
-                "age": 19,
-                "minutes_played": 900,
-                "appearances": 10,
-                "starts": 10,
-                "goals": 8,
-                "npg_per_90": 0.80,
-                "team_goal_share_pct": 44.4,
-                "breakout_index": 92.5,
-                "is_u21_ironman": True,
-                "is_sudden_role_breakout": True,
-                "is_youth_senior_callup": False,
-            },
-            {
-                "player_id": 102,
-                "player_name": "דניאל כהן",
-                "team_name": "מכבי יבנה",
-                "league_name_he": "ליגה א' דרום",
-                "region": "South",
-                "age": 20,
-                "minutes_played": 780,
-                "appearances": 9,
-                "starts": 8,
-                "goals": 6,
-                "npg_per_90": 0.69,
-                "team_goal_share_pct": 40.0,
-                "breakout_index": 88.0,
-                "is_u21_ironman": True,
-                "is_sudden_role_breakout": False,
-                "is_youth_senior_callup": True,
-            },
-        ]
-
-        # Mock Claude response with JSON containing blurbs
-        mock_response_json = json.dumps({
-            "blurbs": [
-                {
-                    "player_id": 101,
-                    "blurb": "ליאל ישראלי כבש 8 שערים ב-900 דקות (44.4% משערי קבוצתו) בקצב של 0.80 שערים ל-90 דקות. השחקן בן ה-19 מוביל את מדד הפריצה עם ציון 92.5 ומשלים מעל 80% מדקות הבוגרים כ-U21 איירונמן."
-                },
-                {
-                    "player_id": 102,
-                    "blurb": "דניאל כהן רשם העונה 6 שערים ב-780 דקות משחק במדי מכבי יבנה, המהווים 40.0% מסך שערי קבוצתו. הוא מדורג עם Breakout Index של 88.0 כ-U21 איירונמן ורושם השתלבות מוצלחת במעבר מנוער לבוגרים."
-                }
-            ]
-        })
-
-        mock_client = MagicMock()
-        mock_block = MagicMock()
-        mock_block.text = mock_response_json
-        mock_client.messages.create.return_value.content = [mock_block]
-
-        result = generate_scouting_blurbs(
-            players=players,
-            client=mock_client,
-            model="claude-3-5-haiku-20241022",
-        )
-
-        assert mock_client.messages.create.called
-        call_kwargs = mock_client.messages.create.call_args[1]
-        assert call_kwargs["model"] == "claude-3-5-haiku-20241022"
-        assert call_kwargs["system"] == CLAUDE_SYSTEM_PROMPT
-
-        # Verify blurbs were set correctly
-        assert "ליאל ישראלי כבש 8 שערים" in result[0]["ai_blurb"]
-        assert "דניאל כהן רשם העונה" in result[1]["ai_blurb"]
-
-    def test_generate_single_player_blurb_call(self):
-        """Test single player generation with mocked client."""
-        player = {
-            "player_id": 103,
-            "player_name": "אורי לוי",
-            "team_name": "עירוני נשר",
-            "league_name_he": "ליגה א' צפון",
-            "region": "North",
-            "age": 19,
-            "minutes_played": 720,
-            "appearances": 8,
-            "starts": 8,
-            "goals": 5,
-            "npg_per_90": 0.62,
-            "team_goal_share_pct": 41.7,
-            "breakout_index": 83.5,
-            "is_u21_ironman": True,
-            "is_sudden_role_breakout": False,
-            "is_youth_senior_callup": False,
-        }
-
-        mock_client = MagicMock()
-        mock_block = MagicMock()
-        mock_block.text = "אורי לוי בן ה-19 כבש 5 שערים ב-720 דקות משחק המהווים 41.7% משערי עירוני נשר. הוא שומר על יציבות בהרכב כ-U21 איירונמן עם ציון פריצה של 83.5."
-        mock_client.messages.create.return_value.content = [mock_block]
-
-        blurb = generate_single_player_blurb(player, client=mock_client, model="claude-3-7-sonnet-20250219")
-        assert "אורי לוי" in blurb
-        assert "U21 איירונמן" in blurb
-        assert mock_client.messages.create.call_args[1]["model"] == "claude-3-7-sonnet-20250219"
-
-    def test_dry_run_generates_grounded_fallback_without_client(self):
-        """In dry_run mode, blurbs are generated without invoking Claude API."""
-        players = [{
-            "player_id": 104,
-            "player_name": "יונתן מזרחי",
-            "age": 21,
-            "goals": 7,
-            "minutes_played": 810,
-            "npg_per_90": 0.78,
-            "team_goal_share_pct": 35.0,
-            "team_name": "הפועל הרצליה",
-            "breakout_index": 81.0,
-            "league_z_score": 2.2,
-            "is_u21_ironman": False,
-            "is_sudden_role_breakout": True,
-            "is_youth_senior_callup": False,
-        }]
-
-        result = generate_scouting_blurbs(players=players, client=None, dry_run=True)
-        assert "יונתן מזרחי" in result[0]["ai_blurb"]
-        assert "7 שערים ב-810 דקות" in result[0]["ai_blurb"]
-
-
-# =============================================================================
-# 4. RTL Hebrew Jinja2 HTML Rendering Tests
+# 3. RTL Hebrew Jinja2 HTML Rendering Tests
 # =============================================================================
 
 class TestHTMLRenderingAndRTLHebrew:
@@ -462,7 +292,6 @@ class TestHTMLRenderingAndRTLHebrew:
             region="North",
             template_path="templates/sunday_digest.html",
             output_path=str(out_html),
-            model_name="claude-3-5-haiku-20241022",
         )
 
         assert out_html.exists()
@@ -542,47 +371,29 @@ class TestWhatsAppTelegramExport:
 
 
 # =============================================================================
-# 6. End-to-End Pipeline & Optional PDF Tests
+# 5. End-to-End Pipeline & Optional PDF Tests
 # =============================================================================
 
 class TestEndToEndScoutDigest:
-    """Verify end-to-end run_digest orchestrator function with mocks."""
+    """Verify end-to-end run_digest orchestrator function."""
 
-    def test_run_digest_end_to_end_mocked(self, mock_warehouse_con, tmp_path):
-        """End-to-end pipeline run from DuckDB through Claude to HTML, WhatsApp and PDF."""
-        # Save in-memory database to a temp DuckDB file
+    def test_run_digest_end_to_end(self, mock_warehouse_con, tmp_path):
+        """End-to-end pipeline run from DuckDB to HTML and WhatsApp outputs."""
         db_file = tmp_path / "temp_warehouse.duckdb"
         mock_warehouse_con.execute(f"EXPORT DATABASE '{tmp_path}/export_dir'")
 
-        # Create new DuckDB file on disk
         file_con = duckdb.connect(str(db_file))
         file_con.execute(f"IMPORT DATABASE '{tmp_path}/export_dir'")
         file_con.close()
-
-        # Mock Claude API client
-        mock_client = MagicMock()
-        mock_response = json.dumps({
-            "blurbs": [
-                {
-                    "player_id": 101,
-                    "blurb": "ליאל ישראלי בן 19 כבש 8 שערים ב-900 דקות. הוא מדורג ראשון עם מדד 92.5 כ-U21 איירונמן."
-                }
-            ]
-        })
-        mock_block = MagicMock()
-        mock_block.text = mock_response
-        mock_client.messages.create.return_value.content = [mock_block]
 
         out_dir = tmp_path / "output_test"
         result = run_digest(
             region="North",
             limit=5,
-            model="claude-3-5-haiku-20241022",
             db_path=str(db_file),
             output_dir=str(out_dir),
             template_path="templates/sunday_digest.html",
-            generate_pdf=False,  # Skip PDF in headless CI test
-            client=mock_client,
+            generate_pdf=False,
         )
 
         assert result["prospects_count"] > 0
