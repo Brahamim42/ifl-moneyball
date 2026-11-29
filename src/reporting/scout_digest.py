@@ -1,7 +1,7 @@
 """Automated scouting reporting layer for il-scout-engine.
 
 Connects to DuckDB/MotherDuck Gold layer, queries top 15 breakout prospects,
-generates strictly grounded 2-sentence Hebrew scouting blurbs via Anthropic Claude API,
+generates deterministic, strictly grounded 2-sentence Hebrew scouting notes,
 and renders:
 1. templates/sunday_digest.html (Responsive RTL Hebrew report)
 2. output/whatsapp_digest.txt (Clean WhatsApp/Telegram markdown summary)
@@ -10,7 +10,6 @@ and renders:
 
 import argparse
 from datetime import datetime, timezone
-import json
 import logging
 import os
 from pathlib import Path
@@ -25,18 +24,12 @@ if str(_REPO_ROOT) not in sys.path:
 import duckdb
 from jinja2 import Environment, FileSystemLoader
 
-try:
-    import anthropic
-except ImportError:
-    anthropic = None
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("scout_digest")
 
-DEFAULT_MODEL = "claude-3-5-haiku-20241022"
 DEFAULT_DB_PATH = "data/silver/scout_warehouse.duckdb"
 DEFAULT_OUTPUT_DIR = "output"
 DEFAULT_TEMPLATE_PATH = "templates/sunday_digest.html"
@@ -45,33 +38,7 @@ REGION_NAMES_HE = {
     "all": "כל האזורים",
     "north": "מחוז צפון",
     "south": "מחוז דרום",
-    "central": "מחוז מרכז",
 }
-
-# Strict zero-hallucination system prompt for Hebrew scouting notes
-CLAUDE_SYSTEM_PROMPT = """אתה אנליסט דאטה וסקאוט מקצועי עבור מחלקות סקאוטינג בכדורגל הישראלי (ליגות נמוכות ונוער).
-תפקידך לכתוב הערת סקאוטינג מדויקת, תמציתית ומקצועית בת 2 משפטים בדיוק בעברית (Hebrew) עבור פרוספקט צעיר ופורץ (breakout prospect).
-
-כללים קריטיים ובלתי ניתנים להפרה (מדיניות אפס המצאות - Zero-Hallucination):
-1. ביסוס מלא (100% Grounding): כל נתון, עובדה ומשפט חייבים להיות מבוססים במדויק ובאופן מלא על המדדים המופיעים ב-JSON בלבד.
-2. איסור מוחלט על תכונות סובייקטיביות: אסור לחלוטין להמציא סגנון משחק או תכונות שלא מופיעות בנתונים (כגון: "מהיר", "שליטה נהדרת בכדור", "משחק ראש", "ראיית משחק", "סיומת קטלנית", "חזק", "כושר גבוה", "מנהיג").
-3. מדדים מותרים לציון:
-   - גיל (age), קבוצה (team_name), ליגה (league_name_he) ומחוז (region).
-   - דקות משחק (minutes_played), הופעות והרכבים (appearances, starts, sub_appearances).
-   - שערים (goals) וקצב הבקעה ל-90 דקות (npg_per_90).
-   - תרומה לקבוצה: אחוז משערי הקבוצה (team_goal_share_pct) וסך שערי קבוצה (total_team_goals).
-   - מגמה ב-5 משחקים אחרונים: rolling_goals_5, rolling_npg_per_90.
-   - מיקום יחסי: ציון תקן הבקעה בליגה (league_z_score).
-   - תגי פריצה:
-     * is_u21_ironman: שחקן עד גיל 21 שמשלים מעל 80% מדקות הבוגרים הזמינות.
-     * is_sudden_role_breakout: פריצת תפקיד פתאומית (עלייה חדה בדקות או הבקעות רצופות מהספסל).
-     * is_youth_senior_callup: שחקן נוער שזומן ושותף בליגות הבוגרים.
-   - ציון פריצה משוקלל: מדד Breakout Index (בסולם 0-100).
-4. פורמט הפלט:
-   - בדיוק 2 משפטים בעברית ברורה ותמציתית.
-   - משפט ראשון: תפוקת השחקן במספרים (שערים, דקות, קצב ל-90, או אחוז משערי הקבוצה).
-   - משפט שני: מעמד השחקן, משמעות תג הפריצה הייחודי ומדד ה-Breakout Index שלו.
-   - ללא ברכות פתיחה, ללא סימני קריאה מיותרים, ללא מרכאות סביב הטקסט, וללא כוכביות markdown בגוף המשפט."""
 
 
 def get_duckdb_connection(
@@ -231,38 +198,10 @@ def fetch_top_prospects(
     return prospects
 
 
-def extract_player_metrics_for_llm(player: dict[str, Any]) -> dict[str, Any]:
-    """Serialize only the exact structured metrics to JSON for Claude prompt."""
-    return {
-        "player_id": player.get("player_id"),
-        "player_name": player.get("player_name"),
-        "team_name": player.get("team_name"),
-        "league_name_he": player.get("league_name_he"),
-        "region": player.get("region"),
-        "age": player.get("age"),
-        "minutes_played": player.get("minutes_played"),
-        "appearances": player.get("appearances"),
-        "starts": player.get("starts"),
-        "sub_appearances": player.get("sub_appearances"),
-        "goals": player.get("goals"),
-        "npg_per_90": player.get("npg_per_90"),
-        "team_goal_share_pct": player.get("team_goal_share_pct"),
-        "total_team_goals": player.get("total_team_goals"),
-        "rolling_goals_5": player.get("rolling_goals_5"),
-        "rolling_npg_per_90": player.get("rolling_npg_per_90"),
-        "league_z_score": player.get("league_z_score"),
-        "is_u21_ironman": bool(player.get("is_u21_ironman")),
-        "is_sudden_role_breakout": bool(player.get("is_sudden_role_breakout")),
-        "is_youth_senior_callup": bool(player.get("is_youth_senior_callup")),
-        "breakout_index": player.get("breakout_index"),
-    }
-
-
-def generate_grounded_blurb_fallback(player: dict[str, Any]) -> str:
+def generate_grounded_blurb(player: dict[str, Any]) -> str:
     """Generate a strictly grounded, deterministic 2-sentence Hebrew scouting note.
-    
-    Used when running in offline mode (--dry-run) or if API key is not configured.
-    Guaranteed zero hallucinated traits, 100% numbers-driven.
+
+    100% numbers-driven from Gold warehouse metrics with zero invented traits.
     """
     name = player.get("player_name", "השחקן")
     age = player.get("age")
@@ -300,158 +239,14 @@ def generate_grounded_blurb_fallback(player: dict[str, Any]) -> str:
     return f"{s1} {s2}"
 
 
-def generate_single_player_blurb(
-    player: dict[str, Any],
-    client: Any,
-    model: str = DEFAULT_MODEL,
-) -> str:
-    """Send single player structured metrics to Claude API with strict system prompt."""
-    metrics = extract_player_metrics_for_llm(player)
-    payload_json = json.dumps(metrics, ensure_ascii=False, indent=2)
-
-    user_prompt = (
-        f"נתוני השחקן בפורמט JSON:\n{payload_json}\n\n"
-        "כתוב הערת סקאוטינג מקצועית בת 2 משפטים בדיוק בעברית המעוגנת ב-100% בנתונים לעיל ללא תכונות מומצאות."
-    )
-
-    response = client.messages.create(
-        model=model,
-        system=CLAUDE_SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": user_prompt}],
-        max_tokens=300,
-        temperature=0.2,
-    )
-
-    text = ""
-    for block in response.content:
-        if hasattr(block, "text"):
-            text += block.text
-        elif isinstance(block, dict) and "text" in block:
-            text += block["text"]
-
-    cleaned = text.strip().strip('"').strip("'")
-    return cleaned
-
-
-def generate_batch_player_blurbs(
-    players: list[dict[str, Any]],
-    client: Any,
-    model: str = DEFAULT_MODEL,
-) -> dict[int, str]:
-    """Send structured batch of players to Claude API to generate Hebrew blurbs in one call."""
-    batch_metrics = [extract_player_metrics_for_llm(p) for p in players]
-    payload_json = json.dumps(batch_metrics, ensure_ascii=False, indent=2)
-
-    user_prompt = (
-        f"רשימת הפרוספקטים בפורמט JSON:\n{payload_json}\n\n"
-        "עבור כל שחקן ברשימה, כתוב הערת סקאוטינג בת 2 משפטים בדיוק בעברית, מעוגנת 100% במספרים ללא תכונות מומצאות.\n"
-        "החזר אך ורק אובייקט JSON תקין במבנה הבא ללא טקסט נוסף:\n"
-        "{\n"
-        '  "blurbs": [\n'
-        '    {"player_id": 12345, "blurb": "משפט 1. משפט 2."}\n'
-        "  ]\n"
-        "}"
-    )
-
-    response = client.messages.create(
-        model=model,
-        system=CLAUDE_SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": user_prompt}],
-        max_tokens=2500,
-        temperature=0.2,
-    )
-
-    text = ""
-    for block in response.content:
-        if hasattr(block, "text"):
-            text += block.text
-        elif isinstance(block, dict) and "text" in block:
-            text += block["text"]
-
-    result_map: dict[int, str] = {}
-    cleaned_text = text.strip()
-
-    # Strip markdown code fences if present
-    if cleaned_text.startswith("```"):
-        lines = cleaned_text.splitlines()
-        if lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].startswith("```"):
-            lines = lines[:-1]
-        cleaned_text = "\n".join(lines).strip()
-
-    try:
-        data = json.loads(cleaned_text)
-        if isinstance(data, dict):
-            if "blurbs" in data and isinstance(data["blurbs"], list):
-                for item in data["blurbs"]:
-                    pid = item.get("player_id")
-                    blurb = item.get("blurb")
-                    if pid is not None and blurb:
-                        result_map[int(pid)] = str(blurb).strip()
-            else:
-                for k, v in data.items():
-                    try:
-                        result_map[int(k)] = str(v).strip()
-                    except (ValueError, TypeError):
-                        pass
-        elif isinstance(data, list):
-            for item in data:
-                if isinstance(item, dict) and "player_id" in item and "blurb" in item:
-                    result_map[int(item["player_id"])] = str(item["blurb"]).strip()
-    except Exception as e:
-        logger.warning(f"Failed to parse Claude batch JSON output: {e}. Raw response: {cleaned_text[:200]}")
-
-    return result_map
-
-
-def generate_scouting_blurbs(
-    players: list[dict[str, Any]],
-    client: Optional[Any] = None,
-    model: str = DEFAULT_MODEL,
-    dry_run: bool = False,
-) -> list[dict[str, Any]]:
-    """Populate strictly grounded 2-sentence Hebrew scouting blurbs on each player record."""
+def generate_scouting_blurbs(players: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Populate strictly grounded 2-sentence Hebrew scouting notes on each player record."""
     if not players:
         return players
 
-    # Check whether we can/should call Claude API
-    api_key = os.getenv("ANTHROPIC_API_KEY")
-    if dry_run or (client is None and not api_key):
-        if not dry_run and not api_key:
-            logger.warning("ANTHROPIC_API_KEY not found in environment; generating grounded fallback notes")
-        for p in players:
-            p["ai_blurb"] = generate_grounded_blurb_fallback(p)
-        return players
-
-    # Instantiate Anthropic client if needed
-    if client is None:
-        if anthropic is None:
-            raise ImportError(
-                "Anthropic library is required to call Claude API. Install via 'pip install anthropic' or use --dry-run."
-            )
-        client = anthropic.Anthropic(api_key=api_key)
-
-    logger.info(f"Generating AI scouting notes via Claude ({model}) for {len(players)} players...")
-
-    # First attempt batch generation
-    blurb_map: dict[int, str] = {}
-    try:
-        blurb_map = generate_batch_player_blurbs(players, client=client, model=model)
-    except Exception as e:
-        logger.warning(f"Batch generation error: {e}. Falling back to single-player requests.")
-
-    # Fill in any missing blurbs via single calls or fallback
+    logger.info(f"Generating grounded Hebrew scouting notes for {len(players)} players...")
     for p in players:
-        pid = p.get("player_id")
-        if pid in blurb_map and blurb_map[pid]:
-            p["ai_blurb"] = blurb_map[pid]
-        else:
-            try:
-                p["ai_blurb"] = generate_single_player_blurb(p, client=client, model=model)
-            except Exception as e:
-                logger.error(f"Failed to generate blurb for player {pid} ({p.get('player_name')}): {e}")
-                p["ai_blurb"] = generate_grounded_blurb_fallback(p)
+        p["ai_blurb"] = generate_grounded_blurb(p)
 
     return players
 
@@ -561,7 +356,7 @@ def export_whatsapp_digest(
         if badges:
             lines.append(f"🏷️ *תגים:* {' | '.join(badges)}")
 
-        lines.append("🤖 *הערת סקאוט AI:*")
+        lines.append("📋 *הערת סקאוט אנליטית:*")
         lines.append(f"{blurb}")
         lines.append("")
         lines.append("━━━━━━━━━━━━━━━━━━━━━━━━━━")
@@ -652,14 +447,11 @@ def export_pdf_digest(
 def run_digest(
     region: str = "All",
     limit: int = 15,
-    model: str = DEFAULT_MODEL,
     db_path: Optional[str] = None,
     motherduck: bool = False,
     output_dir: str = DEFAULT_OUTPUT_DIR,
     template_path: str = DEFAULT_TEMPLATE_PATH,
-    dry_run: bool = False,
     generate_pdf: bool = False,
-    client: Optional[Any] = None,
 ) -> dict[str, Any]:
     """Orchestrate end-to-end scout digest pipeline."""
     out_dir = Path(output_dir)
@@ -678,13 +470,8 @@ def run_digest(
     finally:
         con.close()
 
-    # Step 2: Generate Claude AI Blurbs
-    prospects = generate_scouting_blurbs(
-        players=prospects,
-        client=client,
-        model=model,
-        dry_run=dry_run,
-    )
+    # Step 2: Generate Grounded Scouting Notes
+    prospects = generate_scouting_blurbs(players=prospects)
 
     # Step 3: Render Jinja2 RTL HTML
     html_content = render_html_digest(
@@ -692,7 +479,6 @@ def run_digest(
         region=region,
         template_path=template_path,
         output_path=str(html_path),
-        model_name=model if not dry_run else f"{model} (offline fallback)",
     )
 
     # Step 4: Export WhatsApp / Telegram Markdown
@@ -730,20 +516,14 @@ def main():
         "--region",
         type=str,
         default="All",
-        choices=["All", "North", "South", "Central", "all", "north", "south", "central"],
-        help="Filter prospects by league region (All, North, South, Central)",
+        choices=["All", "North", "South", "all", "north", "south"],
+        help="Filter prospects by league region (All, North, South)",
     )
     parser.add_argument(
         "--limit",
         type=int,
         default=15,
         help="Number of top prospects to evaluate (default: 15)",
-    )
-    parser.add_argument(
-        "--model",
-        type=str,
-        default=DEFAULT_MODEL,
-        help=f"Anthropic Claude model (default: {DEFAULT_MODEL}, e.g. claude-3-7-sonnet-20250219)",
     )
     parser.add_argument(
         "--db-path",
@@ -769,11 +549,6 @@ def main():
         help=f"Path to Jinja2 HTML template (default: {DEFAULT_TEMPLATE_PATH})",
     )
     parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Generate grounded fallback blurbs without invoking the Claude API",
-    )
-    parser.add_argument(
         "--pdf",
         action="store_true",
         default=False,
@@ -785,12 +560,10 @@ def main():
     result = run_digest(
         region=args.region,
         limit=args.limit,
-        model=args.model,
         db_path=args.db_path,
         motherduck=args.motherduck,
         output_dir=args.output_dir,
         template_path=args.template_path,
-        dry_run=args.dry_run,
         generate_pdf=args.pdf,
     )
 
