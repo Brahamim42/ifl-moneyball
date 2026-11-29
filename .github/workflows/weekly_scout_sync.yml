@@ -21,9 +21,9 @@ on:
         default: false
         type: boolean
 
-# Required permissions for GITHUB_TOKEN to deploy dbt docs to GitHub Pages
+# Required permissions for GITHUB_TOKEN to commit synced data & deploy dbt docs to GitHub Pages
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -34,8 +34,11 @@ concurrency:
 jobs:
   sync-and-scout:
     name: Bronze Ingest, dbt Build & Scout Digest
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout Code
@@ -47,17 +50,19 @@ jobs:
           enable-cache: true
           version: "latest"
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
       - name: Install Dependencies
         run: |
           mkdir -p data/bronze data/silver output
-          uv venv
+          uv python install 3.12
+          if [ ! -d .venv ]; then
+            uv venv --python 3.12
+          fi
           uv pip install -e ".[dev]"
-          uv run playwright install --with-deps chromium
+          if [ "${RUNNER_OS:-}" = "Linux" ]; then
+            uv run playwright install --with-deps chromium
+          else
+            uv run playwright install chromium
+          fi
 
       - name: Run Bronze IFA Crawler (--lookback-days 7)
         env:
@@ -103,6 +108,45 @@ jobs:
           cd dbt_project
           uv run dbt build
 
+      - name: Refresh Local DuckDB Warehouse (When Prod Target Is MotherDuck)
+        if: steps.dbt_build.outcome == 'success'
+        env:
+          MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+          DBT_TARGET: dev
+        run: |
+          if [ -n "$MOTHERDUCK_TOKEN" ]; then
+            echo "Syncing local data/silver/scout_warehouse.duckdb for Streamlit fallback..."
+            cd dbt_project
+            uv run dbt build
+          else
+            echo "Local DuckDB warehouse already built in dev target."
+          fi
+
+      - name: Commit & Push Updated Bronze & DuckDB Warehouse
+        if: steps.dbt_build.outcome == 'success'
+        run: |
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            echo "Dry-run mode: skipping git commit & push."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/bronze/ data/silver/scout_warehouse.duckdb
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: sync bronze data & scout_warehouse.duckdb [skip ci]"
+            for attempt in 1 2 3; do
+              if git push; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                exit 1
+              fi
+              sleep 5
+            done
+          else
+            echo "No data changes to commit."
+          fi
+
       - name: Send Failure Webhook Alert (Telegram / Webhook / Email)
         if: failure() && steps.dbt_build.outcome == 'failure'
         env:
@@ -130,25 +174,20 @@ jobs:
 
           if [ -n "$ALERT_WEBHOOK_URL" ]; then
             echo "Posting failure alert to Webhook..."
-            PAYLOAD=$(python3 -c 'import json, os; print(json.dumps({"event": "dbt_build_failure", "repository": os.environ.get("GITHUB_REPOSITORY", ""), "branch": os.environ.get("GITHUB_REF_NAME", ""), "run_url": os.environ.get("RUN_URL", ""), "message": "dbt build failed. Data quality test or model error detected."}))')
+            PAYLOAD=$(uv run python -c 'import json, os; print(json.dumps({"event": "dbt_build_failure", "repository": os.environ.get("GITHUB_REPOSITORY", ""), "branch": os.environ.get("GITHUB_REF_NAME", ""), "run_url": os.environ.get("RUN_URL", ""), "message": "dbt build failed. Data quality test or model error detected."}))')
             curl -s -X POST "$ALERT_WEBHOOK_URL" \
               -H "Content-Type: application/json" \
               -d "$PAYLOAD" || true
           fi
 
-      - name: Run AI Scout Digest (Only If dbt Build Succeeded)
+      - name: Run Scout Digest (Only If dbt Build Succeeded)
         if: steps.dbt_build.outcome == 'success'
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
           DBT_TARGET: ${{ secrets.MOTHERDUCK_TOKEN != '' && 'prod' || 'dev' }}
         run: |
-          EXTRA_FLAGS=""
-          if [ -z "$ANTHROPIC_API_KEY" ] || [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
-            EXTRA_FLAGS="--dry-run"
-          fi
-          echo "Generating Sunday Scouting Digest with Claude AI & Jinja2 RTL templates..."
-          uv run python src/reporting/scout_digest.py --region All $EXTRA_FLAGS
+          echo "Generating Sunday Scouting Digest with Jinja2 RTL templates..."
+          uv run python src/reporting/scout_digest.py --region All
 
       - name: Archive Scouting Digest Artifacts
         if: steps.dbt_build.outcome == 'success'
