@@ -316,10 +316,17 @@ def load_player_match_history(_con: duckdb.DuckDBPyConnection, player_id: int) -
         if "fact_match_appearances" not in tables:
             return pd.DataFrame()
 
-        query = """
+        has_dim_leagues = "dim_leagues" in tables
+        league_select = "COALESCE(l.league_name_he, '') AS league_name_he," if has_dim_leagues else "'' AS league_name_he,"
+        league_join = "LEFT JOIN dim_leagues l ON f.league_id = l.league_id" if has_dim_leagues else ""
+
+        query = f"""
             SELECT 
                 f.match_id,
                 f.player_id,
+                f.team_id,
+                f.league_id,
+                {league_select}
                 f.date_key,
                 d.full_date,
                 t.team_name_normalized AS team_name,
@@ -335,6 +342,7 @@ def load_player_match_history(_con: duckdb.DuckDBPyConnection, player_id: int) -
             LEFT JOIN dim_dates d ON f.date_key = d.date_key
             LEFT JOIN dim_teams t ON f.team_id = t.team_id
             LEFT JOIN dim_teams opp ON f.opponent_team_id = opp.team_id
+            {league_join}
             WHERE f.player_id = ?
             ORDER BY d.full_date ASC, f.match_id ASC
         """
@@ -790,24 +798,111 @@ with tab2:
         # Use filtered prospects or fallback to all prospects for selector
         prospects_for_select = df_filtered if not df_filtered.empty else df_prospects_all
 
-        # Build clean selector options
-        player_options = {}
+        # Build clean selector options (one entry per player, prioritizing highest breakout_index)
+        player_options: Dict[str, Tuple[int, int]] = {}
+        seen_pids = set()
         for _, row in prospects_for_select.iterrows():
             pid = int(row["player_id"])
+            if pid in seen_pids:
+                continue
+            seen_pids.add(pid)
+            lid = int(row["league_id"])
             pname = row["player_name"]
             pteam = row["team_name"]
             page = int(row["age"]) if pd.notna(row.get("age")) else 20
             pindex = round(float(row.get("breakout_index", 0.0)), 1)
             label = f"{pname} ({pteam}, גיל {page}) — מדד: {pindex}"
-            player_options[label] = pid
+            player_options[label] = (pid, lid)
 
         selected_label = st.selectbox(
             "👤 בחר שחקן לניתוח מעמיק:",
             options=list(player_options.keys()),
             index=0,
         )
-        selected_player_id = player_options[selected_label]
-        player_row = df_prospects_all[df_prospects_all["player_id"] == selected_player_id].iloc[0]
+        selected_player_id, default_league_id = player_options[selected_label]
+
+        df_player_prospect_rows = df_prospects_all[df_prospects_all["player_id"] == selected_player_id]
+        df_matches_all = load_player_match_history(con, selected_player_id)
+
+        # Detect multiple teams / leagues (transfer or dual-squad youth/senior call-up)
+        stint_options: List[Tuple[str, Optional[int], Optional[int]]] = []
+        if not df_matches_all.empty and {"team_id", "league_id"}.issubset(df_matches_all.columns):
+            stints_df = (
+                df_matches_all[["team_id", "team_name", "league_id", "league_name_he"]]
+                .drop_duplicates()
+                .reset_index(drop=True)
+            )
+            if len(stints_df) > 1:
+                for _, sr in stints_df.iterrows():
+                    t_id = int(sr["team_id"]) if pd.notna(sr["team_id"]) else None
+                    l_id = int(sr["league_id"]) if pd.notna(sr["league_id"]) else None
+                    t_name = sr["team_name"] or "קבוצה"
+                    l_name = sr["league_name_he"] or ""
+                    stint_label = f"{t_name} | {l_name}" if l_name else t_name
+                    stint_options.append((stint_label, t_id, l_id))
+                stint_options.append(("כל הקבוצות והמסגרות (משולב)", None, None))
+
+        selected_stint_team_id: Optional[int] = None
+        selected_stint_league_id: Optional[int] = default_league_id
+        is_combined_stint = False
+
+        if stint_options:
+            stint_labels = [opt[0] for opt in stint_options]
+            default_stint_idx = 0
+            for idx, (_, _, l_id) in enumerate(stint_options):
+                if l_id == default_league_id:
+                    default_stint_idx = idx
+                    break
+
+            chosen_stint_label = st.radio(
+                "🔄 שחקן פעיל במספר קבוצות/ליגות — בחר מסגרת לתצוגה:",
+                options=stint_labels,
+                index=default_stint_idx,
+                horizontal=True,
+            )
+            chosen_idx = stint_labels.index(chosen_stint_label)
+            _, selected_stint_team_id, selected_stint_league_id = stint_options[chosen_idx]
+            is_combined_stint = selected_stint_team_id is None and selected_stint_league_id is None
+
+        # Resolve matching prospect row & filtered matches for the selected stint
+        if not is_combined_stint and selected_stint_league_id is not None:
+            matched_rows = df_player_prospect_rows[df_player_prospect_rows["league_id"] == selected_stint_league_id]
+            player_row = matched_rows.iloc[0] if not matched_rows.empty else df_player_prospect_rows.iloc[0]
+        else:
+            player_row = df_player_prospect_rows.iloc[0]
+
+        df_matches = df_matches_all.copy()
+        if not df_matches.empty and not is_combined_stint:
+            if selected_stint_team_id is not None and "team_id" in df_matches.columns:
+                df_matches = df_matches[df_matches["team_id"] == selected_stint_team_id]
+            if selected_stint_league_id is not None and "league_id" in df_matches.columns:
+                df_matches = df_matches[df_matches["league_id"] == selected_stint_league_id]
+
+        # Compute displayed KPIs so they always match the selected team/league toggle
+        if is_combined_stint and not df_matches.empty:
+            kpi_team_display = "כל הקבוצות (משולב)"
+            kpi_league_display = "כל המסגרות"
+            kpi_mins = int(df_matches["minutes_played"].sum())
+            kpi_goals = int(df_matches["goals_scored"].sum())
+            kpi_npg90 = round((kpi_goals * 90.0 / kpi_mins), 2) if kpi_mins > 0 else 0.0
+            kpi_breakout = float(df_player_prospect_rows["breakout_index"].max())
+            kpi_goal_share = float(player_row.get("team_goal_share_pct", 0.0))
+        elif stint_options and not df_matches.empty:
+            kpi_team_display = str(df_matches["team_name"].iloc[-1] or player_row["team_name"])
+            kpi_league_display = str(df_matches["league_name_he"].iloc[-1] or player_row.get("league_name_he", player_row.get("league_name_en")))
+            kpi_mins = int(df_matches["minutes_played"].sum())
+            kpi_goals = int(df_matches["goals_scored"].sum())
+            kpi_npg90 = round((kpi_goals * 90.0 / kpi_mins), 2) if kpi_mins > 0 else 0.0
+            kpi_breakout = float(player_row.get("breakout_index", 0.0))
+            kpi_goal_share = float(player_row.get("team_goal_share_pct", 0.0))
+        else:
+            kpi_team_display = str(player_row["team_name"])
+            kpi_league_display = str(player_row.get("league_name_he", player_row.get("league_name_en")))
+            kpi_mins = int(player_row.get("minutes_played", 0))
+            kpi_goals = int(player_row.get("goals", 0))
+            kpi_npg90 = float(player_row.get("npg_per_90", 0.0))
+            kpi_breakout = float(player_row.get("breakout_index", 0.0))
+            kpi_goal_share = float(player_row.get("team_goal_share_pct", 0.0))
 
         # Player Profile Card
         badges_html = ""
@@ -825,8 +920,8 @@ with tab2:
                     <div>
                         <h2 style="margin: 0; color: #f8fafc; font-size: 1.8rem;">{player_row['player_name']}</h2>
                         <div style="color: #94a3b8; font-size: 1rem; margin-top: 4px;">
-                            קבוצה: <b style="color: #e2e8f0;">{player_row['team_name']}</b> | 
-                            ליגה: <b style="color: #e2e8f0;">{player_row.get('league_name_he', player_row.get('league_name_en'))}</b> | 
+                            קבוצה: <b style="color: #e2e8f0;">{kpi_team_display}</b> | 
+                            ליגה: <b style="color: #e2e8f0;">{kpi_league_display}</b> | 
                             גיל: <b style="color: #e2e8f0;">{player_row['age']}</b> (יליד {player_row.get('birth_date', 'N/A')})
                         </div>
                     </div>
@@ -842,15 +937,15 @@ with tab2:
         # Player KPI Cards
         k1, k2, k3, k4, k5 = st.columns(5)
         with k1:
-            st.metric("מדד פריצה משוקלל", f"{player_row.get('breakout_index', 0.0):.1f}")
+            st.metric("מדד פריצה משוקלל", f"{kpi_breakout:.1f}")
         with k2:
-            st.metric("דקות משחק", f"{int(player_row.get('minutes_played', 0))}")
+            st.metric("דקות משחק", f"{kpi_mins}")
         with k3:
-            st.metric("שערים", f"{int(player_row.get('goals', 0))}")
+            st.metric("שערים", f"{kpi_goals}")
         with k4:
-            st.metric("שערים ל-90 דק'", f"{player_row.get('npg_per_90', 0.0):.2f}")
+            st.metric("שערים ל-90 דק'", f"{kpi_npg90:.2f}")
         with k5:
-            st.metric("נתח שערים קבוצתי", f"{player_row.get('team_goal_share_pct', 0.0):.1f}%")
+            st.metric("נתח שערים קבוצתי", f"{kpi_goal_share:.1f}%")
 
         st.markdown("<div style='height: 20px;'></div>", unsafe_allow_html=True)
 
@@ -859,7 +954,6 @@ with tab2:
 
         with col_chart1:
             st.markdown("#### 📈 דקות ושערים משחק-אחר-משחק")
-            df_matches = load_player_match_history(con, selected_player_id)
 
             if df_matches.empty:
                 st.info("לא נמצאו נתוני משחקים מפורטים עבור שחקן זה במאגר.")
@@ -879,7 +973,8 @@ with tab2:
                         y=df_matches["minutes_played"],
                         name="דקות משחק",
                         marker_color="#2563EB",
-                        hovertemplate="<b>%{x}</b><br>דקות משחק: %{y}<extra></extra>",
+                        customdata=df_matches[["team_name", "league_name_he"]].fillna("").values,
+                        hovertemplate="<b>%{x}</b><br>%{customdata[0]} (%{customdata[1]})<br>דקות משחק: %{y}<extra></extra>",
                     )
                 )
 
