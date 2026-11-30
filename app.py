@@ -497,20 +497,6 @@ with st.sidebar:
             placeholder="כל הליגות (ברירת מחדל)",
         )
 
-        # Tier Filter
-        tiers_source = (
-            df_leagues_catalog["tier"].dropna().tolist()
-            if not df_leagues_catalog.empty and "tier" in df_leagues_catalog.columns
-            else []
-        ) + df_prospects_all["tier"].dropna().tolist()
-        tiers_list = sorted({t for t in tiers_source if t})
-        selected_tiers = st.multiselect(
-            "📊 דרג / קטגוריה (Tier)",
-            options=tiers_list,
-            default=[],
-            placeholder="כל הדרגים (Senior / U19)",
-        )
-
         # Region Filter (North / South / All)
         regions_source = (
             df_leagues_catalog["region"].dropna().tolist()
@@ -526,15 +512,17 @@ with st.sidebar:
             index=0,
         )
 
-        # Birth Year Range Filter
-        min_year_avail = int(df_prospects_all["birth_year"].dropna().min()) if "birth_year" in df_prospects_all.columns and not df_prospects_all["birth_year"].dropna().empty else 2000
-        max_year_avail = int(df_prospects_all["birth_year"].dropna().max()) if "birth_year" in df_prospects_all.columns and not df_prospects_all["birth_year"].dropna().empty else 2008
+        # Age Range Filter
+        min_age_avail = int(df_prospects_all["age"].dropna().min()) if "age" in df_prospects_all.columns and not df_prospects_all["age"].dropna().empty else 16
+        max_age_avail = int(df_prospects_all["age"].dropna().max()) if "age" in df_prospects_all.columns and not df_prospects_all["age"].dropna().empty else 30
+        if min_age_avail >= max_age_avail:
+            max_age_avail = min_age_avail + 1
 
-        birth_years = st.slider(
-            "🎂 טווח שנת לידה (Birth Year)",
-            min_value=min_year_avail,
-            max_value=max_year_avail,
-            value=(min_year_avail, max_year_avail),
+        age_range = st.slider(
+            "🎂 טווח גילאים (Age)",
+            min_value=min_age_avail,
+            max_value=max_age_avail,
+            value=(min_age_avail, max_age_avail),
             step=1,
         )
 
@@ -569,8 +557,8 @@ with st.sidebar:
 
     else:
         st.info("ממתין לטעינת נתונים ממחסן הנתונים...")
-        selected_leagues, selected_tiers, selected_region = [], [], "הכל (כל האזורים)"
-        birth_years = (2000, 2008)
+        selected_leagues, selected_region = [], "הכל (כל האזורים)"
+        age_range = (16, 30)
         min_minutes = 0
         selected_clubs = []
         u21_only, ironman_only, role_breakout_only = False, False, False
@@ -596,16 +584,13 @@ if not df_filtered.empty:
     if selected_leagues:
         df_filtered = df_filtered[df_filtered["league_name_he"].isin(selected_leagues)]
 
-    if selected_tiers:
-        df_filtered = df_filtered[df_filtered["tier"].isin(selected_tiers)]
-
     if selected_region != "הכל (כל האזורים)":
         df_filtered = df_filtered[df_filtered["region"] == selected_region]
 
-    if "birth_year" in df_filtered.columns:
+    if "age" in df_filtered.columns:
         df_filtered = df_filtered[
-            (df_filtered["birth_year"].isna()) |
-            ((df_filtered["birth_year"] >= birth_years[0]) & (df_filtered["birth_year"] <= birth_years[1]))
+            (df_filtered["age"].isna()) |
+            ((df_filtered["age"] >= age_range[0]) & (df_filtered["age"] <= age_range[1]))
         ]
 
     df_filtered = df_filtered[df_filtered["minutes_played"] >= min_minutes]
@@ -667,10 +652,8 @@ with tab1:
         top_score = df_filtered.iloc[0]["breakout_index"] if not df_filtered.empty else 0.0
         avg_age = round(df_filtered["age"].dropna().mean(), 1) if not df_filtered["age"].dropna().empty else 0.0
         total_goals = int(df_filtered["goals"].sum())
-        max_goal_share = round(df_filtered["team_goal_share_pct"].max(), 1) if not df_filtered.empty else 0.0
-        u21_ironmen_count = int(df_filtered["is_u21_ironman"].sum()) if "is_u21_ironman" in df_filtered.columns else 0
 
-        col1, col2, col3, col4, col5 = st.columns(5)
+        col1, col2, col3, col4 = st.columns(4)
         with col1:
             st.metric("פרוספקטים שעמדו בסינון", f"{total_prospects:,}")
         with col2:
@@ -679,8 +662,6 @@ with tab1:
             st.metric("גיל ממוצע", f"{avg_age}")
         with col4:
             st.metric("סך שערי פרוספקטים", f"{total_goals}")
-        with col5:
-            st.metric("נתח שערים מירבי", f"{max_goal_share}%", delta=f"{u21_ironmen_count} איירונמן")
 
         st.markdown("<div style='height: 16px;'></div>", unsafe_allow_html=True)
 
@@ -700,18 +681,18 @@ with tab1:
 
         display_df["badges_str"] = display_df.apply(make_badges_str, axis=1)
 
-        # Columns to show
+        # Columns to show (mirrored so player_name is the rightmost column)
         show_cols = [
-            "player_name",
-            "team_name",
-            "league_name_he",
-            "age",
-            "minutes_played",
-            "goals",
-            "npg_per_90",
-            "team_goal_share_pct",
-            "breakout_index",
             "badges_str",
+            "breakout_index",
+            "team_goal_share_pct",
+            "npg_per_90",
+            "goals",
+            "minutes_played",
+            "age",
+            "league_name_he",
+            "team_name",
+            "player_name",
         ]
 
         # Rename for clean Hebrew header display
@@ -770,6 +751,19 @@ with tab1:
             use_container_width=True,
             hide_index=True,
             height=460,
+        )
+
+        # Hebrew legend explaining each scouting tag
+        st.markdown(
+            """
+            <div style="background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(51, 65, 85, 0.7); border-radius: 10px; padding: 14px 18px; margin-top: 8px; margin-bottom: 14px; font-size: 0.9rem; color: #cbd5e1; line-height: 1.7;">
+                <div style="font-weight: 700; color: #f8fafc; margin-bottom: 6px;">🏷️ מקרא תגי איתור (Scouting Tags):</div>
+                <div><span class="badge-tag badge-ironman">🛡️ איירונמן</span> שחקן עד גיל 21 שהשלים לפחות 80% מדקות המשחק הזמינות של קבוצתו בליגת הבוגרים.</div>
+                <div><span class="badge-tag badge-breakout">⚡ פריצת תפקיד</span> שחקן שממוצע הדקות שלו ב-3 המשחקים האחרונים עלה ב-45+ דקות לעומת 5 המשחקים שקדמו להם, או שכבש כמחליף בשני משחקים רצופים.</div>
+                <div><span class="badge-tag badge-callup">🚀 קריאה מנוער</span> שחקן הרשום במסגרת הנוער (U19) שזומן ושותף גם בקבוצת הבוגרים (ליגה א' / ליגה ב').</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
 
         # CSV Download Button with UTF-8 BOM for Hebrew Excel compatibility
