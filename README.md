@@ -8,7 +8,7 @@
 [![Playwright](https://img.shields.io/badge/crawler-Playwright%20Async-2EAD33.svg?logo=playwright)](https://playwright.dev/)
 [![Streamlit](https://img.shields.io/badge/explorer-Streamlit%20RTL-FF4B4B.svg?logo=streamlit)](app.py)
 
-> An end-to-end, production-grade **Data Engineering & Lakehouse Scouting Platform** (and solo micro-SaaS) that discovers and tracks undervalued U21/U23 breakout football prospects across Israel's lower senior tiers (Liga Alef, Liga Bet) and top youth divisions (Liga Leumit LaNoar).
+> An end-to-end,**Data Engineering & Lakehouse Scouting Platform** that discovers and tracks undervalued U21/U23 breakout football prospects across Israel's lower senior tiers and top youth divisions.
 
 ---
 
@@ -46,70 +46,6 @@ All crawler and warehouse logic is parameterized via [`config/leagues.yaml`](con
 | **6** | **Liga Bet South B** | ליגה ב' דרום ב' | Senior Tier 4 | South | `league_id=74` |
 | **7** | **Liga Leumit LaNoar North** | ליגה לאומית לנוער צפון | U19 Tier 2 | North | `league_id=102` |
 | **8** | **Liga Leumit LaNoar South** | ליגה לאומית לנוער דרום | U19 Tier 2 | South | `league_id=103` |
-
----
-
-## 🏗️ End-to-End Lakehouse Architecture
-
-The system follows a modern **Medallion Lakehouse Architecture** (Bronze ➔ Silver ➔ Gold ➔ Intelligence):
-
-```
-                     ┌──────────────────────────────────────────────┐
-                     │    IFA Portal (www.football.org.il)          │
-                     │  - Matches, Round Ajax Lists, Player Bios    │
-                     └──────────────────────┬───────────────────────┘
-                                            │
-                                            ▼  Async Playwright + selectolax + Pydantic v2
-┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│ LAYER 1: BRONZE (Immutable Hive-Partitioned Parquet)                                      │
-│                                                                                           │
-│  • Storage: data/bronze/season_id=<ID>/league_id=<ID>/matches.parquet                     │
-│                        data/bronze/season_id=<ID>/league_id=<ID>/appearances.parquet      │
-│  • Cloud Mirror: Cloudflare R2 / AWS S3 via boto3 / DuckDB httpfs                         │
-│  • Watermarking: Incremental skip of existing match_ids; --lookback-days 7 for stat edits │
-│  • Bio Cache: data/bronze/players/bronze_players.parquet (timestamped player snapshots)   │
-│  • Audit Trail: data/bronze/etl_run_logs.parquet (run_id, timing, row counts, errors)     │
-└───────────────────────────────────────────┬───────────────────────────────────────────────┘
-                                            │
-                                            ▼  dbt-duckdb (staging views over Parquet)
-┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│ LAYER 2: SILVER (Kimball Star Schema Data Warehouse)                                      │
-│                                                                                           │
-│  • Engine: DuckDB 2.0 (local development) / MotherDuck (cloud production)                 │
-│  • Facts:                                                                                 │
-│      - fact_match_appearances (Grain: match_id x player_id; calculated minutes_played)    │
-│      - fact_match_events      (Grain: match_id x event_seq; goals, cards, substitutions)  │
-│  • Dimensions:                                                                            │
-│      - dim_players & snap_players_scd2 (SCD Type 2 tracking club & league transfers)      │
-│      - dim_teams (Hebrew normalization macro: מ.ס./הפועל/מכבי prefix & sponsor cleanup)    │
-│      - dim_leagues & dim_dates (full calendar dates + weekend matchday flags)             │
-│  • Loading Strategy: Incremental MERGE on surrogate keys                                  │
-└───────────────────────────────────────────┬───────────────────────────────────────────────┘
-                                            │
-                                            ▼  dbt Transformations & Window Functions
-┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│ LAYER 3: GOLD (Analytical & Scouting Marts)                                               │
-│                                                                                           │
-│  • mart_player_season_stats: Season aggregates per (player_id, season_id, league_id)       │
-│  • mart_breakout_prospects:                                                               │
-│      - 5-match rolling window: npg_per_90, team_goal_share_pct, league_z_score            │
-│      - Scout Tags: is_u21_ironman, is_sudden_role_breakout, is_youth_senior_callup         │
-│      - Breakout Index (0–100 composite ranking)                                           │
-│  • Quality Gates: 110 automated dbt schema tests + singular SQL constraint checks         │
-└───────────────────────────────────────────┬───────────────────────────────────────────────┘
-                                            │
-                    ┌───────────────────────┴───────────────────────┐
-                    ▼                                               ▼
-┌───────────────────────────────────────┐       ┌───────────────────────────────────────┐
-│ LAYER 4A: SCOUTING DIGEST             │       │ LAYER 4B: STREAMLIT EXPLORER UI       │
-│                                       │       │                                       │
-│ • Deterministic Grounded Hebrew Notes │       │ • Interactive 3-Tab RTL Hebrew App    │
-│ • 100% Metrics-Driven (No LLM)        │       │ • Tab 1: Breakout Radar & Filters     │
-│ • 2-sentence Hebrew scouting blurbs   │       │ • Tab 2: Player Deep-Dive & SCD2 Timeline│
-│ • sunday_digest.html (RTL responsive) │       │ • Tab 3: Pipeline & Warehouse Health  │
-│ • whatsapp_digest.txt (mobile digest) │       │ • Instant CSV Export (UTF-8 BOM)      │
-└───────────────────────────────────────┘       └───────────────────────────────────────┘
-```
 
 ---
 
@@ -225,57 +161,9 @@ erDiagram
 ```
 
 ### Why SCD Type 2 Matters in Football Warehousing
-In football analytics, treating player biographical data as **Slowly Changing Dimension Type 1 (overwrite)** leads to severe data corruption. If Player X scores 8 goals for *Hapoel Migdal HaEmek* in September and transfers to *Maccabi Kiryat Ata* in January:
-* An **SCD Type 1** pipeline overwrites `current_team_id`, erroneously showing Player X scoring 8 goals for *Kiryat Ata* in September match sheets.
+In football analytics, treating player biographical data as **Slowly Changing Dimension Type 1 (overwrite)** leads to severe data corruption. If Player X scores 8 goals for *Team X* in September and transfers to *Team Y* in January:
+* An **SCD Type 1** pipeline overwrites `current_team_id`, erroneously showing a Player scoring 8 goals for *X* in September match sheets.
 * Our **SCD Type 2 (`snap_players_scd2`)** snapshot engine tracks changes to `['current_team_id', 'current_league_id']`, assigning `dbt_valid_from`, `dbt_valid_to`, and `is_current`:
-
-```sql
--- Point-in-time join ensures goals are attributed to the exact club represented on matchday
-select
-    f.match_id,
-    f.player_id,
-    p.full_name,
-    p.current_team_name_normalized as club_on_matchday
-from fact_match_appearances f
-join snap_players_scd2 p
-  on f.player_id = p.player_id
- and f.match_date >= cast(p.dbt_valid_from as date)
- and (f.match_date < cast(p.dbt_valid_to as date) or p.dbt_valid_to is null)
-```
-
-### Accurate `minutes_played` Calculation
-Lower-league IFA match sheets record substitution events (`sub_in_minute`, `sub_out_minute`) and red cards (`red_card_minute`), but never provide total minutes played. `fact_match_appearances` derives exact on-pitch duration:
-```sql
-case
-    when is_starter and sub_out_minute is null and red_card_minute is null then 90
-    when is_starter and sub_out_minute is not null then least(sub_out_minute, coalesce(red_card_minute, 90))
-    when not is_starter and sub_in_minute is not null then
-        greatest(0, least(coalesce(sub_out_minute, 90), coalesce(red_card_minute, 90)) - sub_in_minute)
-    else 0
-end as minutes_played
-```
-
-### Hebrew Club Name Normalization Macro
-Club names in Israel are frequently entered with variable prefixes and commercial sponsor suffixes (e.g. `מועדון ספורט כפר קאסם סוהיב`, `מ.ס. כפר קאסם`, `הפועל עירוני גדרה`). The dbt macro [`macros/normalize_hebrew_club_name.sql`](dbt_project/macros/normalize_hebrew_club_name.sql) standardizes prefixes, strips whitespace, and removes commercial sponsor suffixes to guarantee 100% referential integrity across dimensional joins.
-
----
-
-## 🎯 Gold Mart Metrics & Scouting Digest
-
-### Composite Breakout Index Formula
-Prospects in [`mart_breakout_prospects`](dbt_project/models/gold/mart_breakout_prospects.sql) are filtered for `minutes_played >= 45`, computing a **Breakout Index (0–100)** from `is_u21_ironman`, `is_sudden_role_breakout`, `is_youth_senior_callup`, `league_z_score`, and `team_goal_share_pct`.
-
-### Grounded Hebrew Scouting Notes
-[`src/reporting/scout_digest.py`](src/reporting/scout_digest.py) generates deterministic, **100% numbers-driven** 2-sentence Hebrew scouting notes directly from the Gold warehouse metrics (zero external LLM calls or hallucinated traits):
-* Sentence 1 details hard statistical output (`goals`, `minutes_played`, `team_goal_share_pct`, `npg_per_90`).
-* Sentence 2 contextualizes the player's breakout tags, `league_z_score`, and `breakout_index`.
-
-```
-⚽ דוח סקאוטינג לדוגמה (Sunday Digest):
-"עומר לוי (גיל 19) רשם העונה 6 שערים ב-640 דקות משחק במדי הפועל מגדל העמק, המהווים 38% מסך שערי הקבוצה
-ובקצב של 0.84 שערים ל-90 דקות. הוא מוביל את דירוג הפורצים עם מדד Breakout Index של 88.5 ומשלים מעל 80%
-מדקות הבוגרים כ-U21 איירונמן."
-```
 
 ---
 
