@@ -210,14 +210,6 @@ The web explorer ([`app.py`](app.py)) provides scouts and analysts with a respon
 ### 1. 🎯 Tab 1: Breakout Radar (רדאר פרוספקטים פורצים)
 * Comprehensive multi-parameter filtering: League, Tier, Region, Birth Year slider, Minimum Minutes, Club, and quick toggles (U21 Ironman, Super-Sub).
 * Metric cards: Total prospects, Breakout leader, Average age, Prospect goals, Max goal share %.
-* Interactive data table with native progress bars for `breakout_index` and `team_goal_share_pct`.
-* Instant CSV export with **UTF-8 BOM encoding** for full Microsoft Excel Hebrew compatibility.
-
-<!-- Placeholder: Streamlit Breakout Radar UI -->
-<div align="center">
-  <img src="docs/assets/streamlit_radar.png" alt="Streamlit Breakout Radar UI" width="900" style="border-radius: 8px; border: 1px solid #334155; margin: 12px 0;" />
-  <p><em>Figure 1: Streamlit Breakout Radar — Multi-filter prospects ranking and visual metrics.</em></p>
-</div>
 
 ### 2. 🔍 Tab 2: Player Deep-Dive & SCD2 History (ניתוח מעמיק & ציר העברות)
 * Individual player selector displaying player age, current club, and Breakout Index.
@@ -225,32 +217,10 @@ The web explorer ([`app.py`](app.py)) provides scouts and analysts with a respon
 * Match-by-match appearance history table detailing minutes, starters, and goals.
 * **SCD Type 2 Club Transfer Timeline:** Visual chronological timeline displaying past clubs, join dates, departure dates, and active club status.
 
-<!-- Placeholder: Streamlit Player Deep-Dive & SCD2 Timeline -->
-<div align="center">
-  <img src="docs/assets/streamlit_player_deepdive.png" alt="Streamlit Player Deep-Dive & SCD2 History" width="900" style="border-radius: 8px; border: 1px solid #334155; margin: 12px 0;" />
-  <p><em>Figure 2: Player Deep-Dive — Performance radar and SCD Type 2 transfer history cards.</em></p>
-</div>
-
 ### 3. 🩺 Tab 3: Pipeline & Warehouse Health (בריאות מחסן ו-ETL)
 * Live audit log viewer reading [`data/bronze/etl_run_logs.parquet`](data/bronze/etl_run_logs.parquet).
 * Real-time dbt test execution status parsed directly from `target/run_results.json` (showing passed tests, execution duration, and failure counts).
 * Active database target indicator (DuckDB local path vs. MotherDuck cloud instance).
-
-<!-- Placeholder: Streamlit Pipeline & Warehouse Health -->
-<div align="center">
-  <img src="docs/assets/streamlit_health.png" alt="Streamlit Pipeline Health & dbt Test Suite" width="900" style="border-radius: 8px; border: 1px solid #334155; margin: 12px 0;" />
-  <p><em>Figure 3: Pipeline Health — Live ETL run logs audit and dbt data quality test monitor.</em></p>
-</div>
-
-### 4. 🌐 dbt Lineage Graph & Documentation
-* Full interactive DAG showing staging views, dimensional tables, SCD2 snapshot nodes, and gold analytical marts.
-* Hosted statically on GitHub Pages via the CI/CD pipeline.
-
-<!-- Placeholder: dbt Lineage DAG -->
-<div align="center">
-  <img src="docs/assets/dbt_lineage_dag.png" alt="dbt Lineage Graph DAG" width="900" style="border-radius: 8px; border: 1px solid #334155; margin: 12px 0;" />
-  <p><em>Figure 4: dbt Directed Acyclic Graph (DAG) — Staging views, Star Schema, SCD2 snapshots, and Gold marts.</em></p>
-</div>
 
 ---
 
@@ -265,99 +235,8 @@ Reliability is enforced through a two-tiered testing framework:
   * `assert_minutes_played_range`: Enforces that calculated `minutes_played` never exceeds 120 minutes or drops below 0.
   * `assert_no_future_matches`: Guarantees match dates never exceed current date.
 
-```bash
-cd dbt_project
-dbt test
-# Output: Completed successfully. Done. PASS=110 WARN=0 ERROR=0 TOTAL=110
-```
-
 ### 2. Pytest Unit & Integration Tests (43 Tests)
 Covers DOM parser edge cases, Hebrew date/minute tokenization, match watermarking idempotency, player bio cache change detection, and grounded digest formatting.
-
-```bash
-pytest
-# Output: 43 passed in 4.13s
-```
-
----
-
-## 🚀 Quickstart: Running Locally
-
-### 1. Prerequisites
-* **Python 3.11+** (Python 3.12 recommended)
-* [**uv**](https://docs.astral.sh/uv/) (Extremely fast Python package installer and virtualenv manager)
-* **Git**
-
-### 2. Clone & Environment Setup
-```bash
-git clone https://github.com/Brahamim42/ifl-moneyball.git
-cd ifl-moneyball
-
-# Create virtual environment & install dependencies with uv
-uv venv
-# On Windows:
-.venv\Scripts\activate
-# On Linux/macOS:
-# source .venv/bin/activate
-
-uv pip install -e ".[dev]"
-
-# Install Playwright browser dependencies
-uv run playwright install --with-deps chromium
-```
-
-### 3. Configure Environment Variables
-Copy `.env.example` to `.env`:
-```bash
-cp .env.example .env
-```
-Key configuration parameters:
-```ini
-# Local warehouse database path (default)
-DUCKDB_PATH=data/silver/scout_warehouse.duckdb
-
-# Optional: Cloud MotherDuck production token
-# MOTHERDUCK_TOKEN=your_token_here
-
-# Optional: Cloudflare R2 backup credentials
-# R2_ACCESS_KEY_ID=...
-# R2_SECRET_ACCESS_KEY=...
-```
-
-### 4. Run the Ingestion Crawler (Bronze)
-```bash
-# Fast test run (limits crawl to 2 games per league)
-python src/ingest/ifa_crawler.py --lookback-days 7 --dry-run
-
-# Full crawl of all 8 divisions
-python src/ingest/ifa_crawler.py --lookback-days 7
-```
-
-### 5. Run the Player Profile Bio Enricher
-```bash
-python src/ingest/player_enricher.py --dry-run
-```
-
-### 6. Build the Data Warehouse & Run Tests (Silver & Gold)
-```bash
-cd dbt_project
-dbt build
-cd ..
-```
-
-### 7. Generate the Sunday Scout Digest
-```bash
-python src/reporting/scout_digest.py --region All
-```
-Outputs generated in `output/`:
-* `output/sunday_digest.html` (Interactive RTL HTML report)
-* `output/whatsapp_digest.txt` (Clean WhatsApp/Telegram markdown)
-
-### 8. Launch the Streamlit Explorer UI
-```bash
-streamlit run app.py
-```
-Open your browser at `http://localhost:8501`.
 
 ---
 
@@ -418,19 +297,6 @@ il-scout-engine/
 
 ---
 
-## 👨‍💻 Engineering Decisions & Key Takeaways
-
-| Challenge | Engineering Solution | Why It Matters |
-| :--- | :--- | :--- |
-| **Zero-Cost Cloud Lakehouse** | Local Parquet + Cloudflare R2 (zero egress fees) + DuckDB / MotherDuck | Provides enterprise data lakehouse capabilities with zero persistent infrastructure costs. |
-| **Idempotent Ingestion** | Composite key deduplication + match watermarking with `--lookback-days 7` | Safeguards against duplicate records while capturing late statistical corrections made by IFA referees. |
-| **Mid-Season Club Transfers** | dbt snapshots implementing **SCD Type 2** (`check` strategy on team/league) | Guarantees that historical goals and minutes always map to the club a player represented on matchday. |
-| **Messy Hebrew Text** | Modular dbt macro normalizing prefixes (`הפועל`, `מכבי`, `מ.ס.`) and sponsor names | Ensures consistent join keys across disparate match sheets and player profiles. |
-| **Deterministic Reporting** | Grounded 2-sentence Hebrew template engine over Gold metrics | Guarantees 100% factual, zero-hallucination scouting notes with zero external LLM cost or latency. |
-| **Pipeline Reliability** | 110 automated dbt schema & SQL singular tests + webhook failure alerts | Prevents bad data from reaching the Gold layer, immediately alerting stakeholders on regression. |
-
----
-
 ## 📜 License & Acknowledgments
-Developed by **Brahamim42** as a portfolio project demonstrating senior-level Data Engineering, Analytics Engineering, and applied LLM systems.
+Developed by **Brahamim42** as a portfolio project demonstrating Data Engineering and Analytics Engineering.
 Data sourced from the Israel Football Association ([football.org.il](https://www.football.org.il/)). Strictly for scouting research and analytical evaluation.
