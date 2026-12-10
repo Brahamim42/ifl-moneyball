@@ -14,7 +14,10 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
+import tempfile
 from typing import Any, Dict, List, Optional, Tuple
+import urllib.request
 
 import duckdb
 import pandas as pd
@@ -219,42 +222,211 @@ st.markdown(RTL_CSS, unsafe_allow_html=True)
 
 
 # -----------------------------------------------------------------------------
-# 2. DATABASE CONNECTION & DATA CACHING
+# 2. DATABASE CONNECTION, LIVE GITHUB SYNC & DATA CACHING
 # -----------------------------------------------------------------------------
-@st.cache_resource(ttl=300)
-def get_db_connection() -> Tuple[duckdb.DuckDBPyConnection, str]:
-    """Connect to MotherDuck (cloud prod) or DuckDB (local dev) with graceful fallback."""
-    # Check for MotherDuck token in st.secrets or os.environ
-    token = os.environ.get("MOTHERDUCK_TOKEN")
+DEFAULT_GITHUB_REPO = "Brahamim42/ifl-moneyball"
+DEFAULT_GITHUB_BRANCH = "main"
+GITHUB_DB_REL_PATH = "data/silver/scout_warehouse.duckdb"
+GITHUB_LOGS_REL_PATH = "data/bronze/etl_run_logs.parquet"
+LIVE_CACHE_DIR = Path(tempfile.gettempdir()) / "il_scout_engine_live"
+
+
+def _get_setting(key: str, default: Optional[str] = None) -> Optional[str]:
+    """Read a configuration value from environment variables or Streamlit secrets."""
+    val = os.environ.get(key)
+    if val:
+        return val
+    if hasattr(st, "secrets"):
+        try:
+            sec = st.secrets.get(key)
+            if sec:
+                return str(sec)
+        except Exception:
+            pass
+    return default
+
+
+def _download_file_atomic(url: str, dest: Path, headers: Dict[str, str], timeout: int = 30) -> bool:
+    """Download a remote file atomically to dest using stdlib urllib."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp_path, "wb") as out:
+            while True:
+                chunk = resp.read(262144)
+                if not chunk:
+                    break
+                out.write(chunk)
+        if tmp_path.stat().st_size == 0:
+            tmp_path.unlink(missing_ok=True)
+            return False
+        os.replace(tmp_path, dest)
+        return True
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        return False
+
+
+def _cleanup_old_cached_files(cache_dir: Path, prefix: str, suffix: str, keep: Path) -> None:
+    """Best-effort cleanup of older versioned cache files."""
+    try:
+        for existing in cache_dir.glob(f"{prefix}*{suffix}"):
+            if existing != keep:
+                try:
+                    existing.unlink()
+                except OSError:
+                    pass
+    except Exception:
+        pass
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def sync_live_github_artifacts() -> Dict[str, Any]:
+    """Fetch the latest DuckDB warehouse and ETL logs from GitHub main.
+
+    Uses GitHub's commit SHA API for zero-lag updates, automatically falling back
+    to raw.githubusercontent.com ETag checks if the API is rate-limited.
+    """
+    enabled = (_get_setting("GITHUB_DATA_SYNC", "true") or "true").strip().lower()
+    if enabled in ("false", "0", "no", "off"):
+        return {}
+
+    repo = _get_setting("GITHUB_DATA_REPO", DEFAULT_GITHUB_REPO) or DEFAULT_GITHUB_REPO
+    branch = _get_setting("GITHUB_DATA_BRANCH", DEFAULT_GITHUB_BRANCH) or DEFAULT_GITHUB_BRANCH
+    gh_token = _get_setting("GITHUB_TOKEN")
+
+    base_headers: Dict[str, str] = {"User-Agent": "il-scout-engine-dashboard"}
+    if gh_token:
+        base_headers["Authorization"] = f"Bearer {gh_token}"
+
+    ref = branch
+    version = ""
+    label = f"GitHub Live ({branch})"
+
+    # Tier 1: Exact latest commit SHA from GitHub API (zero CDN delay)
+    try:
+        api_url = f"https://api.github.com/repos/{repo}/commits/{branch}"
+        api_headers = {**base_headers, "Accept": "application/vnd.github.sha"}
+        req = urllib.request.Request(api_url, headers=api_headers)
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            sha = resp.read().decode("utf-8").strip()
+            if re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+                ref = sha
+                version = sha[:12].lower()
+                label = f"GitHub Live ({branch} @ {sha[:7].lower()})"
+    except Exception:
+        pass
+
+    # Tier 2: Zero-rate-limit raw.githubusercontent.com HEAD ETag fallback
+    if not version:
+        try:
+            head_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{GITHUB_DB_REL_PATH}"
+            head_headers = {**base_headers, "Cache-Control": "no-cache"}
+            req = urllib.request.Request(head_url, headers=head_headers, method="HEAD")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                raw_etag = resp.headers.get("ETag") or resp.headers.get("Content-Length") or ""
+                clean_etag = re.sub(r"[^A-Za-z0-9]", "", raw_etag)
+                if clean_etag:
+                    version = clean_etag[:16].lower()
+        except Exception:
+            return {}
+
+    if not version:
+        return {}
+
+    db_file = LIVE_CACHE_DIR / f"scout_warehouse_{version}.duckdb"
+    if not db_file.exists() or db_file.stat().st_size == 0:
+        db_url = f"https://raw.githubusercontent.com/{repo}/{ref}/{GITHUB_DB_REL_PATH}"
+        if not _download_file_atomic(db_url, db_file, base_headers, timeout=45):
+            return {}
+        _cleanup_old_cached_files(LIVE_CACHE_DIR, "scout_warehouse_", ".duckdb", keep=db_file)
+
+    logs_file = LIVE_CACHE_DIR / f"etl_run_logs_{version}.parquet"
+    if not logs_file.exists() or logs_file.stat().st_size == 0:
+        logs_url = f"https://raw.githubusercontent.com/{repo}/{ref}/{GITHUB_LOGS_REL_PATH}"
+        if _download_file_atomic(logs_url, logs_file, base_headers, timeout=15):
+            _cleanup_old_cached_files(LIVE_CACHE_DIR, "etl_run_logs_", ".parquet", keep=logs_file)
+
+    return {
+        "db_path": str(db_file),
+        "logs_path": str(logs_file) if logs_file.exists() else None,
+        "version": f"github-{version}",
+        "label": label,
+    }
+
+
+def resolve_data_source() -> Tuple[Optional[str], Optional[str], str, str, Optional[str]]:
+    """Resolve active warehouse source (MotherDuck -> GitHub Live -> Local DuckDB).
+
+    Returns:
+        (db_path, logs_path, version_key, connection_label, motherduck_token)
+    """
+    token = _get_setting("MOTHERDUCK_TOKEN")
     if not token and hasattr(st, "secrets"):
         try:
-            token = st.secrets.get("MOTHERDUCK_TOKEN")
-            if not token and "motherduck" in st.secrets:
+            if "motherduck" in st.secrets:
                 token = st.secrets["motherduck"].get("token")
         except Exception:
             token = None
 
     if token:
-        try:
-            conn_str = f"md:il_scout_engine?motherduck_token={token}"
-            con = duckdb.connect(conn_str, read_only=True)
-            return con, "MotherDuck Cloud (md:il_scout_engine)"
-        except Exception as e:
-            st.warning(f"⚠️ שגיאה בהתחברות ל-MotherDuck ({e}), עובר למחסן נתונים מקומי...")
+        return None, None, "motherduck", "MotherDuck Cloud (md:il_scout_engine)", token
 
-    # Fallback to local DuckDB file
+    live = sync_live_github_artifacts()
+    if live.get("db_path") and Path(live["db_path"]).exists():
+        return (
+            live["db_path"],
+            live.get("logs_path"),
+            live["version"],
+            live["label"],
+            None,
+        )
+
     candidate_paths = [
         Path("data/warehouse.duckdb"),
         Path("data/silver/scout_warehouse.duckdb"),
         Path("../data/silver/scout_warehouse.duckdb"),
     ]
-
     for p in candidate_paths:
+        if p.exists():
+            stat = p.stat()
+            version_key = f"local-{stat.st_mtime_ns}-{stat.st_size}"
+            return str(p), None, version_key, f"DuckDB מקומי ({p.as_posix()})", None
+
+    return None, None, "memory", "DuckDB In-Memory (Empty Fallback)", None
+
+
+@st.cache_resource(ttl=300, max_entries=2)
+def get_db_connection(
+    db_path: Optional[str],
+    version_key: str,
+    motherduck_token: Optional[str],
+) -> Tuple[duckdb.DuckDBPyConnection, str]:
+    """Open a read-only DuckDB/MotherDuck connection keyed by active data version."""
+    _ = version_key  # Included in cache key so new DB snapshots always reopen cleanly
+
+    if motherduck_token:
+        try:
+            conn_str = f"md:il_scout_engine?motherduck_token={motherduck_token}"
+            con = duckdb.connect(conn_str, read_only=True)
+            return con, "MotherDuck Cloud (md:il_scout_engine)"
+        except Exception as e:
+            st.warning(f"⚠️ שגיאה בהתחברות ל-MotherDuck ({e}), עובר למחסן נתונים מקומי...")
+
+    if db_path and Path(db_path).exists():
+        con = duckdb.connect(db_path, read_only=True)
+        return con, db_path
+
+    for p in [
+        Path("data/warehouse.duckdb"),
+        Path("data/silver/scout_warehouse.duckdb"),
+        Path("../data/silver/scout_warehouse.duckdb"),
+    ]:
         if p.exists():
             con = duckdb.connect(str(p), read_only=True)
             return con, f"DuckDB מקומי ({p.as_posix()})"
 
-    # If neither exists, create memory connection
     con = duckdb.connect(":memory:")
     return con, "DuckDB In-Memory (Empty Fallback)"
 
@@ -263,8 +435,31 @@ def get_db_connection() -> Tuple[duckdb.DuckDBPyConnection, str]:
 # 3. DATA LOADING HELPERS
 # -----------------------------------------------------------------------------
 @st.cache_data(ttl=60)
-def load_leagues_catalog(_con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+def load_latest_match_date(_con: duckdb.DuckDBPyConnection, data_version: str = "") -> Optional[str]:
+    """Return the latest match date (YYYY-MM-DD) present in fact_match_appearances."""
+    _ = data_version
+    try:
+        tables = [r[0] for r in _con.execute("SHOW TABLES").fetchall()]
+        if "fact_match_appearances" not in tables or "dim_dates" not in tables:
+            return None
+        row = _con.execute(
+            """
+            SELECT MAX(d.full_date)
+            FROM fact_match_appearances f
+            JOIN dim_dates d ON f.date_key = d.date_key
+            """
+        ).fetchone()
+        if row and row[0] is not None:
+            return str(row[0])[:10]
+    except Exception:
+        pass
+    return None
+
+
+@st.cache_data(ttl=60)
+def load_leagues_catalog(_con: duckdb.DuckDBPyConnection, data_version: str = "") -> pd.DataFrame:
     """Load configured divisions from dim_leagues so all target leagues appear in filters."""
+    _ = data_version
     try:
         tables = [r[0] for r in _con.execute("SHOW TABLES").fetchall()]
         if "dim_leagues" not in tables:
@@ -277,8 +472,9 @@ def load_leagues_catalog(_con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=60)
-def load_prospects_data(_con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+def load_prospects_data(_con: duckdb.DuckDBPyConnection, data_version: str = "") -> pd.DataFrame:
     """Load and join breakout prospects with dimensional attributes."""
+    _ = data_version
     try:
         tables = [r[0] for r in _con.execute("SHOW TABLES").fetchall()]
         if "mart_breakout_prospects" not in tables:
@@ -309,8 +505,13 @@ def load_prospects_data(_con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=60)
-def load_player_match_history(_con: duckdb.DuckDBPyConnection, player_id: int) -> pd.DataFrame:
+def load_player_match_history(
+    _con: duckdb.DuckDBPyConnection,
+    player_id: int,
+    data_version: str = "",
+) -> pd.DataFrame:
     """Load match-by-match appearance history for a specific player."""
+    _ = data_version
     try:
         tables = [r[0] for r in _con.execute("SHOW TABLES").fetchall()]
         if "fact_match_appearances" not in tables:
@@ -353,8 +554,13 @@ def load_player_match_history(_con: duckdb.DuckDBPyConnection, player_id: int) -
 
 
 @st.cache_data(ttl=60)
-def load_player_scd2_history(_con: duckdb.DuckDBPyConnection, player_id: int) -> pd.DataFrame:
+def load_player_scd2_history(
+    _con: duckdb.DuckDBPyConnection,
+    player_id: int,
+    data_version: str = "",
+) -> pd.DataFrame:
     """Load SCD Type 2 club transfer history for a specific player."""
+    _ = data_version
     try:
         tables = [r[0] for r in _con.execute("SHOW TABLES").fetchall()]
         if "snap_players_scd2" not in tables:
@@ -381,12 +587,16 @@ def load_player_scd2_history(_con: duckdb.DuckDBPyConnection, player_id: int) ->
 
 
 @st.cache_data(ttl=60)
-def load_etl_run_logs() -> pd.DataFrame:
-    """Load live ETL audit run logs from parquet file."""
-    candidate_paths = [
+def load_etl_run_logs(live_logs_path: Optional[str] = None, data_version: str = "") -> pd.DataFrame:
+    """Load live ETL audit run logs from synced GitHub parquet or local file."""
+    _ = data_version
+    candidate_paths: List[Path] = []
+    if live_logs_path:
+        candidate_paths.append(Path(live_logs_path))
+    candidate_paths.extend([
         Path("data/bronze/etl_run_logs.parquet"),
         Path("../data/bronze/etl_run_logs.parquet"),
-    ]
+    ])
     for p in candidate_paths:
         if p.exists():
             try:
@@ -470,9 +680,12 @@ def load_dbt_test_status() -> Dict[str, Any]:
 # -----------------------------------------------------------------------------
 # 4. INITIALIZE CONNECTION & DATA
 # -----------------------------------------------------------------------------
-con, connection_label = get_db_connection()
-df_prospects_all = load_prospects_data(con)
-df_leagues_catalog = load_leagues_catalog(con)
+active_db_path, live_logs_path, data_version, resolved_label, md_token = resolve_data_source()
+con, fallback_label = get_db_connection(active_db_path, data_version, md_token)
+connection_label = resolved_label if (active_db_path and fallback_label == active_db_path) else fallback_label
+df_prospects_all = load_prospects_data(con, data_version)
+df_leagues_catalog = load_leagues_catalog(con, data_version)
+latest_match_date = load_latest_match_date(con, data_version)
 
 # -----------------------------------------------------------------------------
 # 5. SIDEBAR FILTERS
@@ -480,6 +693,12 @@ df_leagues_catalog = load_leagues_catalog(con)
 with st.sidebar:
     st.markdown("## ⚙️ מסנני סקאוטינג")
     st.caption(f"🔌 מחובר אל: **{connection_label}**")
+    if latest_match_date:
+        st.caption(f"📅 משחק אחרון במחסן: **{latest_match_date}**")
+    if st.button("🔄 רענן נתונים עכשיו", use_container_width=True):
+        st.cache_data.clear()
+        st.cache_resource.clear()
+        st.rerun()
     st.markdown("---")
 
     if not df_prospects_all.empty:
@@ -816,7 +1035,7 @@ with tab2:
         selected_player_id, default_league_id = player_options[selected_label]
 
         df_player_prospect_rows = df_prospects_all[df_prospects_all["player_id"] == selected_player_id]
-        df_matches_all = load_player_match_history(con, selected_player_id)
+        df_matches_all = load_player_match_history(con, selected_player_id, data_version)
 
         # Detect multiple teams / leagues (transfer or dual-squad youth/senior call-up)
         stint_options: List[Tuple[str, Optional[int], Optional[int]]] = []
@@ -1098,7 +1317,7 @@ with tab2:
         st.markdown("#### 🔄 ציר זמן היסטוריית מעברים ומועדונים (SCD Type 2 Timeline)")
         st.caption("מעקב אחר רישום שחקנים ושינויי מועדונים מתוך טבלת המעקב ההיסטורית `snap_players_scd2`.")
 
-        df_scd2 = load_player_scd2_history(con, selected_player_id)
+        df_scd2 = load_player_scd2_history(con, selected_player_id, data_version)
 
         if df_scd2.empty:
             st.info("לא נמצאה היסטוריית מעברים מרובת תקופות עבור שחקן זה (שחקן רשום במועדון יחיד).")
@@ -1137,7 +1356,7 @@ with tab3:
     st.caption("ניטור בזמן אמת של ריצות ה-ETL מתוך `etl_run_logs`, סנכרון נתונים וסטטוס בדיקות האיכות של dbt.")
 
     # Ingestion & Warehouse Metrics
-    df_logs = load_etl_run_logs()
+    df_logs = load_etl_run_logs(live_logs_path, data_version)
     dbt_info = load_dbt_test_status()
 
     # Get total counts from DuckDB warehouse
