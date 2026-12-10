@@ -409,3 +409,30 @@ class TestEndToEndScoutDigest:
             success = export_pdf_digest("<html><body>Test</body></html>", output_path=str(out_pdf))
             # Should return False and not raise
             assert success is False
+
+    def test_main_handles_cp1252_stdout_with_emojis(self, tmp_path):
+        """CLI banner with emojis must not raise UnicodeEncodeError on Windows cp1252 stdout."""
+        import io
+        from src.reporting import scout_digest
+
+        buf = io.BytesIO()
+        cp1252_stdout = io.TextIOWrapper(buf, encoding="cp1252")
+        fake_result = {
+            "region": "All",
+            "prospects_count": 1,
+            "html_path": str(tmp_path / "sunday_digest.html"),
+            "whatsapp_path": str(tmp_path / "whatsapp_digest.txt"),
+            "pdf_path": None,
+            "prospects": [],
+        }
+
+        with (
+            patch.object(scout_digest.sys, "stdout", cp1252_stdout),
+            patch.object(scout_digest.sys, "argv", ["scout_digest.py", "--region", "All"]),
+            patch.object(scout_digest, "run_digest", return_value=fake_result),
+        ):
+            scout_digest.main()
+
+        cp1252_stdout.flush()
+        output = buf.getvalue().decode("utf-8")
+        assert "Scout Digest Generated Successfully!" in output

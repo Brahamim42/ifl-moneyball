@@ -507,8 +507,19 @@ def run_digest(
     }
 
 
+def _ensure_utf8_stdio() -> None:
+    """Ensure stdout/stderr use UTF-8 on Windows to avoid cp1252 UnicodeEncodeError."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main():
     """CLI entrypoint for scout digest generation."""
+    _ensure_utf8_stdio()
     parser = argparse.ArgumentParser(
         description="Israeli Football Scouting Digest: Top Breakout Prospects"
     )

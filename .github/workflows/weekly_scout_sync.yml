@@ -24,6 +24,7 @@ on:
 # Required permissions for GITHUB_TOKEN to commit synced data & deploy dbt docs to GitHub Pages
 permissions:
   contents: write
+  actions: read
   pages: write
   id-token: write
 
@@ -36,11 +37,40 @@ jobs:
     name: Bronze Ingest, dbt Build & Scout Digest
     runs-on: self-hosted
     timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     defaults:
       run:
         shell: bash
 
     steps:
+      - name: Ensure Git Bash Precedes WSL on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $candidates = @(
+            "$env:LOCALAPPDATA\Programs\Git\bin",
+            "C:\Program Files\Git\bin",
+            "C:\Program Files (x86)\Git\bin"
+          )
+          $gitBin = $candidates | Where-Object { Test-Path (Join-Path $_ "bash.exe") } | Select-Object -First 1
+          if (-not $gitBin) {
+            $found = Get-ChildItem -Path "C:\Users\*\AppData\Local\Programs\Git\bin\bash.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $gitBin = $found.DirectoryName }
+          }
+          if ($gitBin) {
+            [System.IO.File]::AppendAllText(
+              $env:GITHUB_PATH,
+              $gitBin + [System.Environment]::NewLine,
+              [System.Text.UTF8Encoding]::new($false)
+            )
+            Write-Host "Prepended Git Bash to GITHUB_PATH: $gitBin"
+          } else {
+            Write-Error "Git Bash (bash.exe) not found. Please install Git for Windows."
+            exit 1
+          }
+
       - name: Checkout Code
         uses: actions/checkout@v4
 
@@ -184,6 +214,7 @@ jobs:
         if: steps.dbt_build.outcome == 'success'
         env:
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+          MOTHERDUCK_DATABASE: ${{ secrets.MOTHERDUCK_DATABASE || 'md:il_scout_engine' }}
           DBT_TARGET: ${{ secrets.MOTHERDUCK_TOKEN != '' && 'prod' || 'dev' }}
         run: |
           echo "Generating Sunday Scouting Digest with Jinja2 RTL templates..."
@@ -206,21 +237,25 @@ jobs:
         env:
           DBT_TARGET: ${{ secrets.MOTHERDUCK_TOKEN != '' && 'prod' || 'dev' }}
           MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+          MOTHERDUCK_DATABASE: ${{ secrets.MOTHERDUCK_DATABASE || 'md:il_scout_engine' }}
         run: |
           echo "Generating dbt docs catalog & DAG lineage..."
           cd dbt_project
           uv run dbt docs generate
           cd ..
+          rm -rf target_docs
           mkdir -p target_docs
           cp dbt_project/target/index.html target_docs/
           cp dbt_project/target/manifest.json target_docs/
           cp dbt_project/target/catalog.json target_docs/
 
-      - name: Upload GitHub Pages Artifact
+      - name: Upload dbt Docs Static Files
         if: steps.dbt_build.outcome == 'success'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
+          name: dbt-lineage-docs-files
           path: target_docs
+          retention-days: 1
 
   deploy-docs:
     name: Deploy dbt Lineage Docs to GitHub Pages
@@ -231,6 +266,17 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Download dbt Docs Static Files
+        uses: actions/download-artifact@v4
+        with:
+          name: dbt-lineage-docs-files
+          path: target_docs
+
+      - name: Upload GitHub Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: target_docs
+
       - name: Deploy to GitHub Pages
         id: deployment
         continue-on-error: true
