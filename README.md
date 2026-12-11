@@ -1,18 +1,18 @@
-# ⚽ `il-scout-engine` — Israeli Lower-League & Youth Football Scouting Lakehouse
+# `il-scout-engine` — Israeli Lower-League & Youth Football Scouting Lakehouse
 
 [![CI/CD Weekly Scout Sync](https://github.com/Brahamim42/ifl-moneyball/actions/workflows/weekly_scout_sync.yml/badge.svg)](https://github.com/Brahamim42/ifl-moneyball/actions/workflows/weekly_scout_sync.yml)
-[![dbt Tests](https://img.shields.io/badge/dbt%20tests-110%20passing-brightgreen.svg?logo=dbt)](dbt_project/)
-[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg?logo=python)](pyproject.toml)
-[![uv](https://img.shields.io/badge/package%20manager-uv-blueviolet.svg?logo=astral)](https://github.com/astral-sh/uv)
-[![DuckDB](https://img.shields.io/badge/warehouse-DuckDB%20%7C%20MotherDuck-FFF000.svg?logo=duckdb)](https://duckdb.org/)
-[![Playwright](https://img.shields.io/badge/crawler-Playwright%20Async-2EAD33.svg?logo=playwright)](https://playwright.dev/)
-[![Streamlit](https://img.shields.io/badge/explorer-Streamlit%20RTL-FF4B4B.svg?logo=streamlit)](app.py)
+[![dbt Tests](https://img.shields.io/badge/dbt%20tests-110%20passing-brightgreen.svg)](dbt_project/)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](pyproject.toml)
+[![uv](https://img.shields.io/badge/package%20manager-uv-blueviolet.svg)](https://github.com/astral-sh/uv)
+[![DuckDB](https://img.shields.io/badge/warehouse-DuckDB%20%7C%20MotherDuck-FFF000.svg)](https://duckdb.org/)
+[![Playwright](https://img.shields.io/badge/crawler-Playwright%20Async-2EAD33.svg)](https://playwright.dev/)
+[![Streamlit](https://img.shields.io/badge/explorer-Streamlit%20RTL-FF4B4B.svg)](app.py)
 
 > An end-to-end,**Data Engineering & Lakehouse Scouting Platform** that discovers and tracks undervalued U21/U23 breakout football prospects across Israel's lower senior tiers and top youth divisions.
 
 ---
 
-## 📌 Executive Summary & The Business Problem
+## Executive Summary & The Business Problem
 
 ### The Israeli Football Scouting Void
 In professional Israeli football, clubs in the top two divisions (**Ligat Ha'Al** and **Liga Leumit**) rely on expensive commercial scouting platforms (Wyscout, InStat / Hudl). However, tiers 3 and 4 (**Liga Alef** and **Liga Bet**) along with the U19 youth leagues (**Liga Leumit LaNoar**) have **virtually zero automated data infrastructure or performance analytics**.
@@ -32,7 +32,7 @@ This data void creates significant inefficiencies:
 
 ---
 
-## 🏆 Target Scope: The 8 IFA Leagues
+## Target Scope: The 8 IFA Leagues
 
 All crawler and warehouse logic is parameterized via [`config/leagues.yaml`](config/leagues.yaml) across 8 official IFA divisions:
 
@@ -49,7 +49,7 @@ All crawler and warehouse logic is parameterized via [`config/leagues.yaml`](con
 
 ---
 
-## 📐 Kimball Star Schema & SCD Type 2 Transfer Tracking
+## Kimball Star Schema & SCD Type 2 Transfer Tracking
 
 ### Dimensional Data Model (ERD)
 
@@ -163,11 +163,11 @@ erDiagram
 ### Why SCD Type 2 Matters in Football Warehousing
 In football analytics, treating player biographical data as **Slowly Changing Dimension Type 1 (overwrite)** leads to severe data corruption. If Player X scores 8 goals for *Team X* in September and transfers to *Team Y* in January:
 * An **SCD Type 1** pipeline overwrites `current_team_id`, erroneously showing a Player scoring 8 goals for *X* in September match sheets.
-* Our **SCD Type 2 (`snap_players_scd2`)** snapshot engine tracks changes to `['current_team_id', 'current_league_id']`, assigning `dbt_valid_from`, `dbt_valid_to`, and `is_current`:
+* Our **SCD Type 2 (`snap_players_scd2`)** snapshot engine tracks changes to `['current_team_id', 'current_team_name_normalized', 'current_league_id']`, assigning `dbt_valid_from`, `dbt_valid_to`, and `is_current`:
 
 ---
 
-## 🤖 Production CI/CD & Weekend Automation
+## Production CI/CD & Weekend Automation
 
 The production pipeline is fully automated via GitHub Actions in [`.github/workflows/weekly_scout_sync.yml`](.github/workflows/weekly_scout_sync.yml):
 
@@ -203,28 +203,28 @@ If `dbt build` fails (e.g. referential integrity error, squad size test failure)
 
 ---
 
-## 🖥️ Streamlit Interactive Scouting Explorer
+## Streamlit Interactive Scouting Explorer
 
 The web explorer ([`app.py`](app.py)) provides scouts and analysts with a responsive, modern slate-themed RTL Hebrew interface:
 
-### 1. 🎯 Tab 1: Breakout Radar (רדאר פרוספקטים פורצים)
+### 1. Tab 1: Breakout Radar (רדאר פרוספקטים פורצים)
 * Comprehensive multi-parameter filtering: League, Tier, Region, Birth Year slider, Minimum Minutes, Club, and quick toggles (U21 Ironman, Super-Sub).
 * Metric cards: Total prospects, Breakout leader, Average age, Prospect goals, Max goal share %.
 
-### 2. 🔍 Tab 2: Player Deep-Dive & SCD2 History (ניתוח מעמיק & ציר העברות)
-* Individual player selector displaying player age, current club, and Breakout Index.
-* High-level player profile card with active breakout badge tags (🛡️ Ironman, ⚡ Role Breakout, 🚀 Youth Callup).
+### 2. Tab 2: Player Deep-Dive & SCD2 History (ניתוח מעמיק & ציר העברות)
+* Searchable player selector (type-to-filter by player name or club) displaying player age, current club, and Breakout Index.
+* High-level player profile card with active breakout badge tags (Ironman, Role Breakout, Youth Callup).
 * Match-by-match appearance history table detailing minutes, starters, and goals.
 * **SCD Type 2 Club Transfer Timeline:** Visual chronological timeline displaying past clubs, join dates, departure dates, and active club status.
 
-### 3. 🩺 Tab 3: Pipeline & Warehouse Health (בריאות מחסן ו-ETL)
+### 3. Tab 3: Pipeline & Warehouse Health (בריאות מחסן ו-ETL)
 * Live audit log viewer reading [`data/bronze/etl_run_logs.parquet`](data/bronze/etl_run_logs.parquet).
 * Real-time dbt test execution status parsed directly from `target/run_results.json` (showing passed tests, execution duration, and failure counts).
 * Active database target indicator (DuckDB local path vs. MotherDuck cloud instance).
 
 ---
 
-## 🧪 Data Quality & Testing Suite
+## Data Quality & Testing Suite
 
 Reliability is enforced through a two-tiered testing framework:
 
@@ -240,7 +240,7 @@ Covers DOM parser edge cases, Hebrew date/minute tokenization, match watermarkin
 
 ---
 
-## 📁 Repository Layout
+## Repository Layout
 
 ```text
 il-scout-engine/
@@ -297,6 +297,6 @@ il-scout-engine/
 
 ---
 
-## 📜 License & Acknowledgments
+## License & Acknowledgments
 Developed by **Brahamim42** as a portfolio project demonstrating Data Engineering and Analytics Engineering.
 Data sourced from the Israel Football Association ([football.org.il](https://www.football.org.il/)). Strictly for scouting research and analytical evaluation.

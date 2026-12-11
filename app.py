@@ -559,25 +559,75 @@ def load_player_scd2_history(
     player_id: int,
     data_version: str = "",
 ) -> pd.DataFrame:
-    """Load SCD Type 2 club transfer history for a specific player."""
+    """Load SCD Type 2 club transfer history for a specific player.
+
+    Joins dim_leagues for clean Hebrew league names and collapses any consecutive
+    records with identical club & league into a single contiguous stint.
+    """
     _ = data_version
     try:
         tables = [r[0] for r in _con.execute("SHOW TABLES").fetchall()]
         if "snap_players_scd2" not in tables:
             return pd.DataFrame()
 
-        query = """
-            SELECT 
+        has_dim_leagues = "dim_leagues" in tables
+        league_expr = (
+            "COALESCE(dl.league_name_he, s.current_league_name)"
+            if has_dim_leagues
+            else "s.current_league_name"
+        )
+        league_join = (
+            "LEFT JOIN dim_leagues dl ON s.current_league_id = dl.league_id"
+            if has_dim_leagues
+            else ""
+        )
+
+        query = f"""
+            WITH raw_stints AS (
+                SELECT
+                    s.player_id,
+                    s.full_name,
+                    s.current_team_id,
+                    COALESCE(s.current_team_name_normalized, s.current_team_name) AS team_name,
+                    s.current_league_id,
+                    {league_expr} AS league_name,
+                    s.dbt_valid_from,
+                    s.dbt_valid_to
+                FROM snap_players_scd2 s
+                {league_join}
+                WHERE s.player_id = ?
+            ),
+            marked AS (
+                SELECT
+                    *,
+                    CASE
+                        WHEN LAG(COALESCE(team_name, '')) OVER (ORDER BY dbt_valid_from) = COALESCE(team_name, '')
+                         AND LAG(COALESCE(CAST(current_league_id AS VARCHAR), '')) OVER (ORDER BY dbt_valid_from) = COALESCE(CAST(current_league_id AS VARCHAR), '')
+                        THEN 0
+                        ELSE 1
+                    END AS is_new_stint
+                FROM raw_stints
+            ),
+            grouped AS (
+                SELECT
+                    *,
+                    SUM(is_new_stint) OVER (ORDER BY dbt_valid_from) AS stint_grp
+                FROM marked
+            )
+            SELECT
                 player_id,
-                full_name,
-                current_team_id,
-                COALESCE(current_team_name_normalized, current_team_name) AS team_name,
-                current_league_name AS league_name,
-                dbt_valid_from,
-                dbt_valid_to,
-                CASE WHEN dbt_valid_to IS NULL THEN TRUE ELSE FALSE END AS is_current
-            FROM snap_players_scd2
-            WHERE player_id = ?
+                ARG_MAX(full_name, dbt_valid_from) AS full_name,
+                ARG_MAX(current_team_id, dbt_valid_from) AS current_team_id,
+                ARG_MAX(team_name, dbt_valid_from) AS team_name,
+                ARG_MAX(league_name, dbt_valid_from) AS league_name,
+                MIN(dbt_valid_from) AS dbt_valid_from,
+                CASE
+                    WHEN BOOL_OR(dbt_valid_to IS NULL) THEN NULL
+                    ELSE MAX(dbt_valid_to)
+                END AS dbt_valid_to,
+                BOOL_OR(dbt_valid_to IS NULL) AS is_current
+            FROM grouped
+            GROUP BY player_id, stint_grp
             ORDER BY dbt_valid_from ASC
         """
         return _con.execute(query, [player_id]).df()
@@ -1011,341 +1061,399 @@ with tab2:
         # Use filtered prospects or fallback to all prospects for selector
         prospects_for_select = df_filtered if not df_filtered.empty else df_prospects_all
 
-        # Build clean selector options (one entry per player, prioritizing highest breakout_index)
-        player_options: Dict[str, Tuple[int, int]] = {}
-        seen_pids = set()
-        for _, row in prospects_for_select.iterrows():
-            pid = int(row["player_id"])
-            if pid in seen_pids:
-                continue
-            seen_pids.add(pid)
-            lid = int(row["league_id"])
-            pname = row["player_name"]
-            pteam = row["team_name"]
-            page = int(row["age"]) if pd.notna(row.get("age")) else 20
-            pindex = round(float(row.get("breakout_index", 0.0)), 1)
-            label = f"{pname} ({pteam}, גיל {page}) — מדד: {pindex}"
-            player_options[label] = (pid, lid)
+        def _build_player_options(source_df: pd.DataFrame) -> Tuple[Dict[str, Tuple[int, int]], Dict[str, str]]:
+            opts: Dict[str, Tuple[int, int]] = {}
+            searchable: Dict[str, str] = {}
+            seen = set()
+            for _, row in source_df.iterrows():
+                pid = int(row["player_id"])
+                if pid in seen:
+                    continue
+                seen.add(pid)
+                lid = int(row["league_id"])
+                pname = str(row["player_name"] or "")
+                pteam = str(row["team_name"] or "")
+                page = int(row["age"]) if pd.notna(row.get("age")) else 20
+                pindex = round(float(row.get("breakout_index", 0.0)), 1)
+                label = f"{pname} ({pteam}, גיל {page}) — מדד: {pindex}"
+                opts[label] = (pid, lid)
+                searchable[label] = f"{pname} {pteam} {pid}".lower()
+            return opts, searchable
 
-        selected_label = st.selectbox(
-            "👤 בחר שחקן לניתוח מעמיק:",
-            options=list(player_options.keys()),
-            index=0,
-        )
-        selected_player_id, default_league_id = player_options[selected_label]
+        player_options, player_search_index = _build_player_options(prospects_for_select)
 
-        df_player_prospect_rows = df_prospects_all[df_prospects_all["player_id"] == selected_player_id]
-        df_matches_all = load_player_match_history(con, selected_player_id, data_version)
+        col_search, col_select = st.columns([1, 2])
+        with col_search:
+            player_search_query = st.text_input(
+                "🔎 הקלד שם שחקן לסינון:",
+                value="",
+                placeholder="לדוגמה: אריאל קינן / הפועל נוף הגליל...",
+                key="tab2_player_search",
+            ).strip()
 
-        # Detect multiple teams / leagues (transfer or dual-squad youth/senior call-up)
-        stint_options: List[Tuple[str, Optional[int], Optional[int]]] = []
-        if not df_matches_all.empty and {"team_id", "league_id"}.issubset(df_matches_all.columns):
-            stints_df = (
-                df_matches_all[["team_id", "team_name", "league_id", "league_name_he"]]
-                .drop_duplicates()
-                .reset_index(drop=True)
-            )
-            if len(stints_df) > 1:
-                for _, sr in stints_df.iterrows():
-                    t_id = int(sr["team_id"]) if pd.notna(sr["team_id"]) else None
-                    l_id = int(sr["league_id"]) if pd.notna(sr["league_id"]) else None
-                    t_name = sr["team_name"] or "קבוצה"
-                    l_name = sr["league_name_he"] or ""
-                    stint_label = f"{t_name} | {l_name}" if l_name else t_name
-                    stint_options.append((stint_label, t_id, l_id))
-                stint_options.append(("כל הקבוצות והמסגרות (משולב)", None, None))
-
-        selected_stint_team_id: Optional[int] = None
-        selected_stint_league_id: Optional[int] = default_league_id
-        is_combined_stint = False
-
-        if stint_options:
-            stint_labels = [opt[0] for opt in stint_options]
-            default_stint_idx = 0
-            for idx, (_, _, l_id) in enumerate(stint_options):
-                if l_id == default_league_id:
-                    default_stint_idx = idx
-                    break
-
-            chosen_stint_label = st.radio(
-                "🔄 שחקן פעיל במספר קבוצות/ליגות — בחר מסגרת לתצוגה:",
-                options=stint_labels,
-                index=default_stint_idx,
-                horizontal=True,
-            )
-            chosen_idx = stint_labels.index(chosen_stint_label)
-            _, selected_stint_team_id, selected_stint_league_id = stint_options[chosen_idx]
-            is_combined_stint = selected_stint_team_id is None and selected_stint_league_id is None
-
-        # Resolve matching prospect row & filtered matches for the selected stint
-        if not is_combined_stint and selected_stint_league_id is not None:
-            matched_rows = df_player_prospect_rows[df_player_prospect_rows["league_id"] == selected_stint_league_id]
-            player_row = matched_rows.iloc[0] if not matched_rows.empty else df_player_prospect_rows.iloc[0]
+        matched_from_all = False
+        if player_search_query:
+            tokens = [t for t in player_search_query.lower().split() if t]
+            filtered_labels = [
+                lbl for lbl, haystack in player_search_index.items()
+                if all(tok in haystack for tok in tokens)
+            ]
+            # If sidebar filters hid a player the user explicitly typed, search across all prospects
+            if not filtered_labels and len(prospects_for_select) < len(df_prospects_all):
+                all_options, all_search_index = _build_player_options(df_prospects_all)
+                filtered_labels = [
+                    lbl for lbl, haystack in all_search_index.items()
+                    if all(tok in haystack for tok in tokens)
+                ]
+                if filtered_labels:
+                    player_options = all_options
+                    matched_from_all = True
         else:
-            player_row = df_player_prospect_rows.iloc[0]
+            filtered_labels = list(player_options.keys())
 
-        df_matches = df_matches_all.copy()
-        if not df_matches.empty and not is_combined_stint:
-            if selected_stint_team_id is not None and "team_id" in df_matches.columns:
-                df_matches = df_matches[df_matches["team_id"] == selected_stint_team_id]
-            if selected_stint_league_id is not None and "league_id" in df_matches.columns:
-                df_matches = df_matches[df_matches["league_id"] == selected_stint_league_id]
+        with col_select:
+            if filtered_labels:
+                select_caption = (
+                    f"👤 בחר שחקן ({len(filtered_labels)} תוצאות):"
+                    if player_search_query
+                    else "👤 בחר שחקן לניתוח מעמיק:"
+                )
+                selected_label = st.selectbox(
+                    select_caption,
+                    options=filtered_labels,
+                    index=0,
+                    key="tab2_player_select",
+                )
+            else:
+                selected_label = None
+                st.selectbox(
+                    "👤 בחר שחקן לניתוח מעמיק:",
+                    options=["לא נמצאו שחקנים תואמים"],
+                    index=0,
+                    disabled=True,
+                )
 
-        # Compute displayed KPIs so they always match the selected team/league toggle
-        if is_combined_stint and not df_matches.empty:
-            kpi_team_display = "כל הקבוצות (משולב)"
-            kpi_league_display = "כל המסגרות"
-            kpi_mins = int(df_matches["minutes_played"].sum())
-            kpi_goals = int(df_matches["goals_scored"].sum())
-            kpi_npg90 = round((kpi_goals * 90.0 / kpi_mins), 2) if kpi_mins > 0 else 0.0
-            kpi_breakout = float(df_player_prospect_rows["breakout_index"].max())
-            kpi_goal_share = float(player_row.get("team_goal_share_pct", 0.0))
-        elif stint_options and not df_matches.empty:
-            kpi_team_display = str(df_matches["team_name"].iloc[-1] or player_row["team_name"])
-            kpi_league_display = str(df_matches["league_name_he"].iloc[-1] or player_row.get("league_name_he", player_row.get("league_name_en")))
-            kpi_mins = int(df_matches["minutes_played"].sum())
-            kpi_goals = int(df_matches["goals_scored"].sum())
-            kpi_npg90 = round((kpi_goals * 90.0 / kpi_mins), 2) if kpi_mins > 0 else 0.0
-            kpi_breakout = float(player_row.get("breakout_index", 0.0))
-            kpi_goal_share = float(player_row.get("team_goal_share_pct", 0.0))
+        if matched_from_all:
+            st.caption("ℹ️ השחקן נמצא בכלל הליגות (מעבר למסנני הצד הפעילים).")
+
+        if not selected_label:
+            st.info(f"לא נמצאו שחקנים התואמים לחיפוש '{player_search_query}'. נסה שם חלקי או נקה את תיבת החיפוש.")
         else:
-            kpi_team_display = str(player_row["team_name"])
-            kpi_league_display = str(player_row.get("league_name_he", player_row.get("league_name_en")))
-            kpi_mins = int(player_row.get("minutes_played", 0))
-            kpi_goals = int(player_row.get("goals", 0))
-            kpi_npg90 = float(player_row.get("npg_per_90", 0.0))
-            kpi_breakout = float(player_row.get("breakout_index", 0.0))
-            kpi_goal_share = float(player_row.get("team_goal_share_pct", 0.0))
 
-        # Player Profile Card
-        badges_html = ""
-        if player_row.get("is_u21_ironman"):
-            badges_html += '<span class="badge-tag badge-ironman">🛡️ U21 איירונמן</span>'
-        if player_row.get("is_sudden_role_breakout"):
-            badges_html += '<span class="badge-tag badge-breakout">⚡ פריצת תפקיד</span>'
-        if player_row.get("is_youth_senior_callup"):
-            badges_html += '<span class="badge-tag badge-callup">🚀 קריאה מנוער</span>'
+            selected_player_id, default_league_id = player_options[selected_label]
 
-        st.markdown(
-            f"""
-            <div style="background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(59, 130, 246, 0.3); border-radius: 12px; padding: 20px; margin-bottom: 24px;">
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;">
-                    <div>
-                        <h2 style="margin: 0; color: #f8fafc; font-size: 1.8rem;">{player_row['player_name']}</h2>
-                        <div style="color: #94a3b8; font-size: 1rem; margin-top: 4px;">
-                            קבוצה: <b style="color: #e2e8f0;">{kpi_team_display}</b> | 
-                            ליגה: <b style="color: #e2e8f0;">{kpi_league_display}</b> | 
-                            גיל: <b style="color: #e2e8f0;">{player_row['age']}</b> (יליד {player_row.get('birth_date', 'N/A')})
+            df_player_prospect_rows = df_prospects_all[df_prospects_all["player_id"] == selected_player_id]
+            df_matches_all = load_player_match_history(con, selected_player_id, data_version)
+
+            # Detect multiple teams / leagues (transfer or dual-squad youth/senior call-up)
+            stint_options: List[Tuple[str, Optional[int], Optional[int]]] = []
+            if not df_matches_all.empty and {"team_id", "league_id"}.issubset(df_matches_all.columns):
+                stints_df = (
+                    df_matches_all[["team_id", "team_name", "league_id", "league_name_he"]]
+                    .drop_duplicates()
+                    .reset_index(drop=True)
+                )
+                if len(stints_df) > 1:
+                    for _, sr in stints_df.iterrows():
+                        t_id = int(sr["team_id"]) if pd.notna(sr["team_id"]) else None
+                        l_id = int(sr["league_id"]) if pd.notna(sr["league_id"]) else None
+                        t_name = sr["team_name"] or "קבוצה"
+                        l_name = sr["league_name_he"] or ""
+                        stint_label = f"{t_name} | {l_name}" if l_name else t_name
+                        stint_options.append((stint_label, t_id, l_id))
+                    stint_options.append(("כל הקבוצות והמסגרות (משולב)", None, None))
+
+            selected_stint_team_id: Optional[int] = None
+            selected_stint_league_id: Optional[int] = default_league_id
+            is_combined_stint = False
+
+            if stint_options:
+                stint_labels = [opt[0] for opt in stint_options]
+                default_stint_idx = 0
+                for idx, (_, _, l_id) in enumerate(stint_options):
+                    if l_id == default_league_id:
+                        default_stint_idx = idx
+                        break
+
+                chosen_stint_label = st.radio(
+                    "🔄 שחקן פעיל במספר קבוצות/ליגות — בחר מסגרת לתצוגה:",
+                    options=stint_labels,
+                    index=default_stint_idx,
+                    horizontal=True,
+                )
+                chosen_idx = stint_labels.index(chosen_stint_label)
+                _, selected_stint_team_id, selected_stint_league_id = stint_options[chosen_idx]
+                is_combined_stint = selected_stint_team_id is None and selected_stint_league_id is None
+
+            # Resolve matching prospect row & filtered matches for the selected stint
+            if not is_combined_stint and selected_stint_league_id is not None:
+                matched_rows = df_player_prospect_rows[df_player_prospect_rows["league_id"] == selected_stint_league_id]
+                player_row = matched_rows.iloc[0] if not matched_rows.empty else df_player_prospect_rows.iloc[0]
+            else:
+                player_row = df_player_prospect_rows.iloc[0]
+
+            df_matches = df_matches_all.copy()
+            if not df_matches.empty and not is_combined_stint:
+                if selected_stint_team_id is not None and "team_id" in df_matches.columns:
+                    df_matches = df_matches[df_matches["team_id"] == selected_stint_team_id]
+                if selected_stint_league_id is not None and "league_id" in df_matches.columns:
+                    df_matches = df_matches[df_matches["league_id"] == selected_stint_league_id]
+
+            # Compute displayed KPIs so they always match the selected team/league toggle
+            if is_combined_stint and not df_matches.empty:
+                kpi_team_display = "כל הקבוצות (משולב)"
+                kpi_league_display = "כל המסגרות"
+                kpi_mins = int(df_matches["minutes_played"].sum())
+                kpi_goals = int(df_matches["goals_scored"].sum())
+                kpi_npg90 = round((kpi_goals * 90.0 / kpi_mins), 2) if kpi_mins > 0 else 0.0
+                kpi_breakout = float(df_player_prospect_rows["breakout_index"].max())
+                kpi_goal_share = float(player_row.get("team_goal_share_pct", 0.0))
+            elif stint_options and not df_matches.empty:
+                kpi_team_display = str(df_matches["team_name"].iloc[-1] or player_row["team_name"])
+                kpi_league_display = str(df_matches["league_name_he"].iloc[-1] or player_row.get("league_name_he", player_row.get("league_name_en")))
+                kpi_mins = int(df_matches["minutes_played"].sum())
+                kpi_goals = int(df_matches["goals_scored"].sum())
+                kpi_npg90 = round((kpi_goals * 90.0 / kpi_mins), 2) if kpi_mins > 0 else 0.0
+                kpi_breakout = float(player_row.get("breakout_index", 0.0))
+                kpi_goal_share = float(player_row.get("team_goal_share_pct", 0.0))
+            else:
+                kpi_team_display = str(player_row["team_name"])
+                kpi_league_display = str(player_row.get("league_name_he", player_row.get("league_name_en")))
+                kpi_mins = int(player_row.get("minutes_played", 0))
+                kpi_goals = int(player_row.get("goals", 0))
+                kpi_npg90 = float(player_row.get("npg_per_90", 0.0))
+                kpi_breakout = float(player_row.get("breakout_index", 0.0))
+                kpi_goal_share = float(player_row.get("team_goal_share_pct", 0.0))
+
+            # Player Profile Card
+            badges_html = ""
+            if player_row.get("is_u21_ironman"):
+                badges_html += '<span class="badge-tag badge-ironman">🛡️ U21 איירונמן</span>'
+            if player_row.get("is_sudden_role_breakout"):
+                badges_html += '<span class="badge-tag badge-breakout">⚡ פריצת תפקיד</span>'
+            if player_row.get("is_youth_senior_callup"):
+                badges_html += '<span class="badge-tag badge-callup">🚀 קריאה מנוער</span>'
+
+            st.markdown(
+                f"""
+                <div style="background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(59, 130, 246, 0.3); border-radius: 12px; padding: 20px; margin-bottom: 24px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;">
+                        <div>
+                            <h2 style="margin: 0; color: #f8fafc; font-size: 1.8rem;">{player_row['player_name']}</h2>
+                            <div style="color: #94a3b8; font-size: 1rem; margin-top: 4px;">
+                                קבוצה: <b style="color: #e2e8f0;">{kpi_team_display}</b> | 
+                                ליגה: <b style="color: #e2e8f0;">{kpi_league_display}</b> | 
+                                גיל: <b style="color: #e2e8f0;">{player_row['age']}</b> (יליד {player_row.get('birth_date', 'N/A')})
+                            </div>
+                        </div>
+                        <div style="margin-top: 8px;">
+                            {badges_html}
                         </div>
                     </div>
-                    <div style="margin-top: 8px;">
-                        {badges_html}
-                    </div>
                 </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+                """,
+                unsafe_allow_html=True,
+            )
 
-        # Player KPI Cards
-        k1, k2, k3, k4, k5 = st.columns(5)
-        with k1:
-            st.metric("מדד פריצה משוקלל", f"{kpi_breakout:.1f}")
-        with k2:
-            st.metric("דקות משחק", f"{kpi_mins}")
-        with k3:
-            st.metric("שערים", f"{kpi_goals}")
-        with k4:
-            st.metric("שערים ל-90 דק'", f"{kpi_npg90:.2f}")
-        with k5:
-            st.metric("נתח שערים קבוצתי", f"{kpi_goal_share:.1f}%")
+            # Player KPI Cards
+            k1, k2, k3, k4, k5 = st.columns(5)
+            with k1:
+                st.metric("מדד פריצה משוקלל", f"{kpi_breakout:.1f}")
+            with k2:
+                st.metric("דקות משחק", f"{kpi_mins}")
+            with k3:
+                st.metric("שערים", f"{kpi_goals}")
+            with k4:
+                st.metric("שערים ל-90 דק'", f"{kpi_npg90:.2f}")
+            with k5:
+                st.metric("נתח שערים קבוצתי", f"{kpi_goal_share:.1f}%")
 
-        st.markdown("<div style='height: 20px;'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='height: 20px;'></div>", unsafe_allow_html=True)
 
-        # Row with 2 Columns: (A) Match-by-Match Chart, (B) Percentile Radar
-        col_chart1, col_chart2 = st.columns([1.1, 0.9])
+            # Row with 2 Columns: (A) Match-by-Match Chart, (B) Percentile Radar
+            col_chart1, col_chart2 = st.columns([1.1, 0.9])
 
-        with col_chart1:
-            st.markdown("#### 📈 דקות ושערים משחק-אחר-משחק")
+            with col_chart1:
+                st.markdown("#### 📈 דקות ושערים משחק-אחר-משחק")
 
-            if df_matches.empty:
-                st.info("לא נמצאו נתוני משחקים מפורטים עבור שחקן זה במאגר.")
-            else:
-                # Build label for X axis (Date + Opponent)
-                df_matches["match_label"] = df_matches.apply(
-                    lambda r: f"{str(r['full_date'])[:10]} נגד {r['opponent_name'] or 'יריבה'}",
-                    axis=1,
-                )
-
-                fig_matches = go.Figure()
-
-                # Bar for minutes played
-                fig_matches.add_trace(
-                    go.Bar(
-                        x=df_matches["match_label"],
-                        y=df_matches["minutes_played"],
-                        name="דקות משחק",
-                        marker_color="#2563EB",
-                        customdata=df_matches[["team_name", "league_name_he"]].fillna("").values,
-                        hovertemplate="<b>%{x}</b><br>%{customdata[0]} (%{customdata[1]})<br>דקות משחק: %{y}<extra></extra>",
+                if df_matches.empty:
+                    st.info("לא נמצאו נתוני משחקים מפורטים עבור שחקן זה במאגר.")
+                else:
+                    # Build label for X axis (Date + Opponent)
+                    df_matches["match_label"] = df_matches.apply(
+                        lambda r: f"{str(r['full_date'])[:10]} נגד {r['opponent_name'] or 'יריבה'}",
+                        axis=1,
                     )
-                )
 
-                # Line / Scatter or secondary bar for goals
-                if df_matches["goals_scored"].sum() > 0:
+                    fig_matches = go.Figure()
+
+                    # Bar for minutes played
                     fig_matches.add_trace(
-                        go.Scatter(
+                        go.Bar(
                             x=df_matches["match_label"],
-                            y=df_matches["goals_scored"],
-                            name="שערים שהובקעו",
-                            mode="lines+markers+text",
-                            text=df_matches["goals_scored"].apply(lambda g: f"⚽ {g}" if g > 0 else ""),
-                            textposition="top center",
-                            yaxis="y2",
-                            marker=dict(size=12, color="#F59E0B", symbol="star"),
-                            line=dict(color="#F59E0B", width=2),
-                            hovertemplate="שערים: %{y}<extra></extra>",
+                            y=df_matches["minutes_played"],
+                            name="דקות משחק",
+                            marker_color="#2563EB",
+                            customdata=df_matches[["team_name", "league_name_he"]].fillna("").values,
+                            hovertemplate="<b>%{x}</b><br>%{customdata[0]} (%{customdata[1]})<br>דקות משחק: %{y}<extra></extra>",
                         )
                     )
 
-                # Update layout for dual axis & dark slate styling
-                fig_matches.update_layout(
+                    # Line / Scatter or secondary bar for goals
+                    if df_matches["goals_scored"].sum() > 0:
+                        fig_matches.add_trace(
+                            go.Scatter(
+                                x=df_matches["match_label"],
+                                y=df_matches["goals_scored"],
+                                name="שערים שהובקעו",
+                                mode="lines+markers+text",
+                                text=df_matches["goals_scored"].apply(lambda g: f"⚽ {g}" if g > 0 else ""),
+                                textposition="top center",
+                                yaxis="y2",
+                                marker=dict(size=12, color="#F59E0B", symbol="star"),
+                                line=dict(color="#F59E0B", width=2),
+                                hovertemplate="שערים: %{y}<extra></extra>",
+                            )
+                        )
+
+                    # Update layout for dual axis & dark slate styling
+                    fig_matches.update_layout(
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        plot_bgcolor="rgba(15, 23, 42, 0.6)",
+                        font=dict(family="Heebo, Rubik, sans-serif", color="#F8FAFC"),
+                        margin=dict(l=40, r=40, t=30, b=60),
+                        legend=dict(
+                            orientation="h",
+                            yanchor="bottom",
+                            y=1.02,
+                            xanchor="right",
+                            x=1,
+                        ),
+                        xaxis=dict(
+                            showgrid=False,
+                            tickangle=-25,
+                            tickfont=dict(size=10, color="#94A3B8"),
+                        ),
+                        yaxis=dict(
+                            title=dict(text="דקות משחק", font=dict(color="#38BDF8", size=12)),
+                            tickfont=dict(color="#94A3B8"),
+                            range=[0, max(100, int(df_matches["minutes_played"].max() * 1.15))],
+                            gridcolor="rgba(51, 65, 85, 0.4)",
+                        ),
+                        yaxis2=dict(
+                            title=dict(text="שערים", font=dict(color="#F59E0B", size=12)),
+                            tickfont=dict(color="#F59E0B"),
+                            overlaying="y",
+                            side="right",
+                            range=[0, max(3, int(df_matches["goals_scored"].max() + 1))],
+                            showgrid=False,
+                            dtick=1,
+                        ),
+                    )
+                    st.plotly_chart(fig_matches, use_container_width=True)
+
+            with col_chart2:
+                st.markdown("#### 🕸️ השוואת אחוזונים ביחס לליגה")
+
+                # Calculate percentiles across all players in same league / dataset
+                league_players = df_prospects_all[df_prospects_all["league_id"] == player_row["league_id"]]
+                if league_players.empty or len(league_players) < 5:
+                    league_players = df_prospects_all
+
+                def calc_percentile(col_name: str, val: float) -> float:
+                    series = league_players[col_name].dropna()
+                    if series.empty:
+                        return 50.0
+                    return round((series <= val).mean() * 100.0, 1)
+
+                p_mins = calc_percentile("minutes_played", player_row.get("minutes_played", 0))
+                p_goals = calc_percentile("goals", player_row.get("goals", 0))
+                p_npg = calc_percentile("npg_per_90", player_row.get("npg_per_90", 0.0))
+                p_share = calc_percentile("team_goal_share_pct", player_row.get("team_goal_share_pct", 0.0))
+                p_breakout = calc_percentile("breakout_index", player_row.get("breakout_index", 0.0))
+
+                categories = ["דקות משחק", "שערים", "שערים ל-90", "נתח שערים %", "מדד פריצה"]
+                percentiles = [p_mins, p_goals, p_npg, p_share, p_breakout]
+
+                fig_radar = go.Figure()
+                fig_radar.add_trace(
+                    go.Scatterpolar(
+                        r=percentiles + [percentiles[0]],
+                        theta=categories + [categories[0]],
+                        fill="toself",
+                        fillcolor="rgba(37, 99, 235, 0.35)",
+                        line=dict(color="#38BDF8", width=2.5),
+                        marker=dict(size=7, color="#60A5FA"),
+                        hovertemplate="%{theta}: אחוזון %{r}%<extra></extra>",
+                    )
+                )
+
+                fig_radar.update_layout(
                     paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(15, 23, 42, 0.6)",
+                    plot_bgcolor="rgba(0,0,0,0)",
                     font=dict(family="Heebo, Rubik, sans-serif", color="#F8FAFC"),
-                    margin=dict(l=40, r=40, t=30, b=60),
-                    legend=dict(
-                        orientation="h",
-                        yanchor="bottom",
-                        y=1.02,
-                        xanchor="right",
-                        x=1,
-                    ),
-                    xaxis=dict(
-                        showgrid=False,
-                        tickangle=-25,
-                        tickfont=dict(size=10, color="#94A3B8"),
-                    ),
-                    yaxis=dict(
-                        title=dict(text="דקות משחק", font=dict(color="#38BDF8", size=12)),
-                        tickfont=dict(color="#94A3B8"),
-                        range=[0, max(100, int(df_matches["minutes_played"].max() * 1.15))],
-                        gridcolor="rgba(51, 65, 85, 0.4)",
-                    ),
-                    yaxis2=dict(
-                        title=dict(text="שערים", font=dict(color="#F59E0B", size=12)),
-                        tickfont=dict(color="#F59E0B"),
-                        overlaying="y",
-                        side="right",
-                        range=[0, max(3, int(df_matches["goals_scored"].max() + 1))],
-                        showgrid=False,
-                        dtick=1,
+                    margin=dict(l=30, r=30, t=30, b=30),
+                    polar=dict(
+                        radialaxis=dict(
+                            visible=True,
+                            range=[0, 100],
+                            tickvals=[25, 50, 75, 100],
+                            tickfont=dict(size=9, color="#64748B"),
+                            gridcolor="rgba(51, 65, 85, 0.5)",
+                        ),
+                        angularaxis=dict(
+                            gridcolor="rgba(51, 65, 85, 0.5)",
+                            tickfont=dict(size=11, color="#E2E8F0"),
+                        ),
+                        bgcolor="rgba(15, 23, 42, 0.6)",
                     ),
                 )
-                st.plotly_chart(fig_matches, use_container_width=True)
+                st.plotly_chart(fig_radar, use_container_width=True)
 
-        with col_chart2:
-            st.markdown("#### 🕸️ השוואת אחוזונים ביחס לליגה")
+                # League Percentile Bars
+                st.markdown("##### 📊 מדדי אחוזון ביחס לליגה:")
+                for cat, pct in zip(categories, percentiles):
+                    p_col1, p_col2 = st.columns([1, 2])
+                    with p_col1:
+                        st.caption(f"**{cat}**")
+                    with p_col2:
+                        st.progress(int(min(max(pct, 0.0), 100.0)), text=f"אחוזון {pct:.1f}%")
 
-            # Calculate percentiles across all players in same league / dataset
-            league_players = df_prospects_all[df_prospects_all["league_id"] == player_row["league_id"]]
-            if league_players.empty or len(league_players) < 5:
-                league_players = df_prospects_all
+            st.markdown("---")
 
-            def calc_percentile(col_name: str, val: float) -> float:
-                series = league_players[col_name].dropna()
-                if series.empty:
-                    return 50.0
-                return round((series <= val).mean() * 100.0, 1)
+            # SCD Type 2 Club Transfer Timeline
+            st.markdown("#### 🔄 ציר זמן היסטוריית מעברים ומועדונים (SCD Type 2 Timeline)")
+            st.caption("מעקב אחר רישום שחקנים ושינויי מועדונים מתוך טבלת המעקב ההיסטורית `snap_players_scd2`.")
 
-            p_mins = calc_percentile("minutes_played", player_row.get("minutes_played", 0))
-            p_goals = calc_percentile("goals", player_row.get("goals", 0))
-            p_npg = calc_percentile("npg_per_90", player_row.get("npg_per_90", 0.0))
-            p_share = calc_percentile("team_goal_share_pct", player_row.get("team_goal_share_pct", 0.0))
-            p_breakout = calc_percentile("breakout_index", player_row.get("breakout_index", 0.0))
+            df_scd2 = load_player_scd2_history(con, selected_player_id, data_version)
 
-            categories = ["דקות משחק", "שערים", "שערים ל-90", "נתח שערים %", "מדד פריצה"]
-            percentiles = [p_mins, p_goals, p_npg, p_share, p_breakout]
+            if df_scd2.empty:
+                st.info("לא נמצאה היסטוריית מעברים מרובת תקופות עבור שחקן זה (שחקן רשום במועדון יחיד).")
+            else:
+                for idx, r in df_scd2.iterrows():
+                    is_curr = r["is_current"]
+                    badge_class = "badge-active" if is_curr else "badge-history"
+                    status_text = "🟢 מועדון פעיל כיום" if is_curr else "⚪ מועדון קודם"
+                    v_from = str(r["dbt_valid_from"])[:10] if pd.notna(r["dbt_valid_from"]) else "תחילת עונה"
+                    v_to = str(r["dbt_valid_to"])[:10] if pd.notna(r["dbt_valid_to"]) else "בתוקף"
 
-            fig_radar = go.Figure()
-            fig_radar.add_trace(
-                go.Scatterpolar(
-                    r=percentiles + [percentiles[0]],
-                    theta=categories + [categories[0]],
-                    fill="toself",
-                    fillcolor="rgba(37, 99, 235, 0.35)",
-                    line=dict(color="#38BDF8", width=2.5),
-                    marker=dict(size=7, color="#60A5FA"),
-                    hovertemplate="%{theta}: אחוזון %{r}%<extra></extra>",
-                )
-            )
-
-            fig_radar.update_layout(
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                font=dict(family="Heebo, Rubik, sans-serif", color="#F8FAFC"),
-                margin=dict(l=30, r=30, t=30, b=30),
-                polar=dict(
-                    radialaxis=dict(
-                        visible=True,
-                        range=[0, 100],
-                        tickvals=[25, 50, 75, 100],
-                        tickfont=dict(size=9, color="#64748B"),
-                        gridcolor="rgba(51, 65, 85, 0.5)",
-                    ),
-                    angularaxis=dict(
-                        gridcolor="rgba(51, 65, 85, 0.5)",
-                        tickfont=dict(size=11, color="#E2E8F0"),
-                    ),
-                    bgcolor="rgba(15, 23, 42, 0.6)",
-                ),
-            )
-            st.plotly_chart(fig_radar, use_container_width=True)
-
-            # League Percentile Bars
-            st.markdown("##### 📊 מדדי אחוזון ביחס לליגה:")
-            for cat, pct in zip(categories, percentiles):
-                p_col1, p_col2 = st.columns([1, 2])
-                with p_col1:
-                    st.caption(f"**{cat}**")
-                with p_col2:
-                    st.progress(int(min(max(pct, 0.0), 100.0)), text=f"אחוזון {pct:.1f}%")
-
-        st.markdown("---")
-
-        # SCD Type 2 Club Transfer Timeline
-        st.markdown("#### 🔄 ציר זמן היסטוריית מעברים ומועדונים (SCD Type 2 Timeline)")
-        st.caption("מעקב אחר רישום שחקנים ושינויי מועדונים מתוך טבלת המעקב ההיסטורית `snap_players_scd2`.")
-
-        df_scd2 = load_player_scd2_history(con, selected_player_id, data_version)
-
-        if df_scd2.empty:
-            st.info("לא נמצאה היסטוריית מעברים מרובת תקופות עבור שחקן זה (שחקן רשום במועדון יחיד).")
-        else:
-            for idx, r in df_scd2.iterrows():
-                is_curr = r["is_current"]
-                badge_class = "badge-active" if is_curr else "badge-history"
-                status_text = "🟢 מועדון פעיל כיום" if is_curr else "⚪ מועדון קודם"
-                v_from = str(r["dbt_valid_from"])[:10] if pd.notna(r["dbt_valid_from"]) else "תחילת עונה"
-                v_to = str(r["dbt_valid_to"])[:10] if pd.notna(r["dbt_valid_to"]) else "בתוקף"
-
-                st.markdown(
-                    f"""
-                    <div class="timeline-card">
-                        <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <div>
-                                <b style="font-size: 1.15rem; color: #f8fafc;">{r['team_name'] or 'מועדון לא ידוע'}</b>
-                                <span style="color: #94a3b8; font-size: 0.9rem; margin-right: 12px;">ליגה: {r['league_name'] or '—'}</span>
+                    st.markdown(
+                        f"""
+                        <div class="timeline-card">
+                            <div style="display: flex; justify-content: space-between; align-items: center;">
+                                <div>
+                                    <b style="font-size: 1.15rem; color: #f8fafc;">{r['team_name'] or 'מועדון לא ידוע'}</b>
+                                    <span style="color: #94a3b8; font-size: 0.9rem; margin-right: 12px;">ליגה: {r['league_name'] or '—'}</span>
+                                </div>
+                                <span class="badge-tag {badge_class}">{status_text}</span>
                             </div>
-                            <span class="badge-tag {badge_class}">{status_text}</span>
+                            <div style="color: #64748b; font-size: 0.82rem; margin-top: 6px;">
+                                תקופת תוקף רשומה במערכת: <b>{v_from}</b> עד <b>{v_to}</b>
+                            </div>
                         </div>
-                        <div style="color: #64748b; font-size: 0.82rem; margin-top: 6px;">
-                            תקופת תוקף רשומה במערכת: <b>{v_from}</b> עד <b>{v_to}</b>
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+                        """,
+                        unsafe_allow_html=True,
+                    )
 
 
 # =============================================================================

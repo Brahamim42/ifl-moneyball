@@ -5,7 +5,7 @@
         target_schema='main',
         unique_key='player_id',
         strategy='check',
-        check_cols=['current_team_id', 'current_league_id']
+        check_cols=['current_team_id', 'current_team_name_normalized', 'current_league_id']
     )
 }}
 
