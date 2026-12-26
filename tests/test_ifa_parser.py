@@ -275,7 +275,7 @@ class TestLeaguesConfig:
     """Tests ensuring config/leagues.yaml complies with project requirements."""
 
     def test_leagues_yaml_contents(self):
-        """Verify the 8 target lower/youth Israeli leagues are defined."""
+        """Verify the 9 target lower/youth Israeli leagues are defined."""
         config_path = Path("config/leagues.yaml")
         assert config_path.exists(), "config/leagues.yaml must exist"
 
@@ -283,11 +283,11 @@ class TestLeaguesConfig:
             data = yaml.safe_load(f)
 
         leagues_data = data.get("leagues", [])
-        assert len(leagues_data) == 8, f"Expected 8 leagues, found {len(leagues_data)}"
+        assert len(leagues_data) == 9, f"Expected 9 leagues, found {len(leagues_data)}"
 
         # Validate each league with the Pydantic LeagueSeason model
         validated_leagues = [LeagueSeason(**item) for item in leagues_data]
-        assert len(validated_leagues) == 8
+        assert len(validated_leagues) == 9
 
         # Check required leagues presence
         league_names_en = {l.name_en for l in validated_leagues}
@@ -300,5 +300,51 @@ class TestLeaguesConfig:
             "Liga Bet South B",
             "Liga Leumit LaNoar North",
             "Liga Leumit LaNoar South",
+            "Liga Gimel South",
         }
         assert expected_names == league_names_en
+
+
+class TestSecondYellowMinuteParsing:
+    """Regression test for adjacent span digits (yellow + yellow2) not concatenating."""
+
+    def test_second_yellow_and_sub_out_do_not_concatenate(self):
+        html = """
+        <html><body>
+          <div class="players-cont">
+            <div class="title">הרכב פותח</div>
+            <div class="home">
+              <a href="/players/player/?player_id=999001">
+                <div class="player">
+                  <span class="number">8</span>
+                  <span class="name">שחקן בדיקה</span>
+                  <span class="moves">
+                    <span class="yellow"><span class="sr-only tooltip">כרטיס צהוב</span><span class="sr-only">דקה</span>28</span>
+                    <span class="yellow2"><span class="sr-only tooltip">2 כרטיס צהוב</span><span class="sr-only">דקה</span>58</span>
+                  </span>
+                </div>
+              </a>
+              <a href="/players/player/?player_id=999002">
+                <div class="player">
+                  <span class="number">9</span>
+                  <span class="name">שחקן מחליף</span>
+                  <span class="moves">
+                    <span class="yellow"><span class="sr-only tooltip">כרטיס צהוב</span><span class="sr-only">דקה</span>30</span>
+                    <span class="change-down"><span class="sr-only">יצא</span><span class="sr-only">דקה</span>53</span>
+                    <span class="yellow2"><span class="sr-only tooltip">2 כרטיס צהוב</span><span class="sr-only">דקה</span>75</span>
+                  </span>
+                </div>
+              </a>
+            </div>
+          </div>
+        </body></html>
+        """
+        _, apps, _ = parse_game_page(html, match_id=99999, season_id=28, league_id=684)
+        by_id = {a.player_id: a for a in apps}
+        assert by_id[999001].yellow_card_minute == 28
+        assert by_id[999001].red_card_minute == 58
+        assert by_id[999001].minutes_played == 58
+        assert by_id[999002].yellow_card_minute == 30
+        assert by_id[999002].sub_out_minute == 53
+        assert by_id[999002].red_card_minute == 75
+        assert by_id[999002].minutes_played == 53

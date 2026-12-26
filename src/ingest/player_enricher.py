@@ -22,8 +22,13 @@ if str(_REPO_ROOT) not in sys.path:
 import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
+from src.ingest.ifa_crawler import (
+    CloudflareBlockedError,
+    _http_get_text,
+    _is_retryable_fetch_error,
+)
 from src.parsers.ifa_parser import parse_player_page
 from src.schemas import (
     PLAYERS_SNAPSHOT_PYARROW_SCHEMA,
@@ -118,9 +123,17 @@ def filter_players_needing_enrichment(
             needed.append(cand)
             seen_in_batch.add(p_id)
         else:
-            cached_team_id = existing_cache[p_id].get("current_team_id")
-            # If candidate has team_id and it differs from cached team_id -> club transfer
-            if cand_team_id is not None and cached_team_id is not None and cand_team_id != cached_team_id:
+            cached_entry = existing_cache[p_id]
+            cached_team_id = cached_entry.get("current_team_id")
+            cached_dob = cached_entry.get("birth_date")
+            # Re-enrich if club changed OR birth_date is missing (self-heal partial scrapes)
+            club_changed = (
+                cand_team_id is not None
+                and cached_team_id is not None
+                and cand_team_id != cached_team_id
+            )
+            missing_dob = cached_dob is None
+            if club_changed or missing_dob:
                 needed.append(cand)
                 seen_in_batch.add(p_id)
 
@@ -199,7 +212,7 @@ class PlayerEnricher:
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(Exception),
+        retry=retry_if_exception(_is_retryable_fetch_error),
         reraise=True,
     )
     async def fetch_player_profile(
@@ -208,9 +221,11 @@ class PlayerEnricher:
         player_id: int,
         season_id: int = 28,
     ) -> str:
-        """Fetch player profile HTML from football.org.il with tenacity retries."""
+        """Fetch player profile HTML via direct HTTP (when page is None) or Playwright."""
         url = f"https://www.football.org.il/players/player/?player_id={player_id}&season_id={season_id}"
-        logger.debug(f"Navigating to {url}")
+        logger.debug(f"Fetching {url} (mode={'http' if page is None else 'playwright'})")
+        if page is None:
+            return await asyncio.to_thread(_http_get_text, url)
         await page.goto(url, wait_until="domcontentloaded", timeout=45000)
         return await page.content()
 
@@ -219,14 +234,15 @@ class PlayerEnricher:
         candidates: list[dict[str, Any]],
         season_id: int = 28,
         dry_run: bool = False,
+        concurrency: int = 6,
         run_logger: Optional[ETLRunLogger] = None,
     ) -> list[PlayerSnapshot]:
-        """Check candidates against existing bio cache and scrape required profiles."""
+        """Check candidates against bio cache and scrape required profiles (HTTP-first + Playwright fallback)."""
         existing_cache = get_existing_player_cache(self.players_path)
         logger.info(f"Existing player bio cache has {len(existing_cache)} distinct players")
 
         needed = filter_players_needing_enrichment(candidates, existing_cache)
-        logger.info(f"{len(needed)} players need profile enrichment (unseen or changed clubs)")
+        logger.info(f"{len(needed)} players need profile enrichment (unseen, missing DOB, or changed clubs)")
 
         if dry_run and len(needed) > 5:
             needed = needed[:5]
@@ -236,43 +252,73 @@ class PlayerEnricher:
             logger.info("No players require enrichment.")
             return []
 
-        from playwright.async_api import async_playwright
-
         snapshots: list[PlayerSnapshot] = []
+        blocked_candidates: list[dict[str, Any]] = []
 
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=self.headless)
-            context = await browser.new_context(
-                user_agent=IFA_USER_AGENT,
-                viewport={"width": 1280, "height": 800},
+        def _build_snapshot(cand: dict[str, Any], html: str) -> PlayerSnapshot:
+            p_id = cand["player_id"]
+            profile = parse_player_page(html, player_id=p_id, season_id=season_id)
+            resolved_name = profile.full_name or cand.get("player_name") or f"Player {p_id}"
+            return PlayerSnapshot(
+                scraped_at=datetime.now(timezone.utc),
+                player_id=p_id,
+                birth_date=profile.birth_date,
+                current_team_id=profile.current_team_id or cand.get("team_id"),
+                current_league_id=profile.current_league_id or cand.get("league_id"),
+                full_name=resolved_name,
+                nationality=profile.nationality,
+                current_team_name=profile.current_team_name or cand.get("team_name"),
+                current_league_name=profile.current_league_name,
             )
-            page = await context.new_page()
 
-            for cand in needed:
-                p_id = cand["player_id"]
+        # Fast polite concurrent HTTP pass
+        sem = asyncio.Semaphore(max(1, concurrency))
+
+        async def _fetch_one(cand: dict[str, Any]):
+            async with sem:
                 try:
-                    html = await self.fetch_player_profile(page, p_id, season_id=season_id)
-                    profile = parse_player_page(html, player_id=p_id, season_id=season_id)
-
-                    resolved_name = profile.full_name or cand.get("player_name") or f"שחקן {p_id}"
-                    snapshot = PlayerSnapshot(
-                        scraped_at=datetime.now(timezone.utc),
-                        player_id=p_id,
-                        birth_date=profile.birth_date,
-                        current_team_id=profile.current_team_id or cand.get("team_id"),
-                        current_league_id=profile.current_league_id or cand.get("league_id"),
-                        full_name=resolved_name,
-                        nationality=profile.nationality,
-                        current_team_name=profile.current_team_name or cand.get("team_name"),
-                        current_league_name=profile.current_league_name,
-                    )
-                    snapshots.append(snapshot)
-                    if run_logger:
-                        run_logger.increment_players(1)
+                    html = await self.fetch_player_profile(None, cand["player_id"], season_id=season_id)
+                    return cand, _build_snapshot(cand, html), None
+                except CloudflareBlockedError as cf_exc:
+                    return cand, None, cf_exc
                 except Exception as exc:
-                    logger.error(f"Failed to enrich player {p_id}: {exc}")
+                    return cand, None, exc
 
-            await browser.close()
+        results = await asyncio.gather(*(_fetch_one(c) for c in needed))
+        for cand, snap, err in results:
+            if snap is not None:
+                snapshots.append(snap)
+                if run_logger:
+                    run_logger.increment_players(1)
+            elif isinstance(err, CloudflareBlockedError):
+                blocked_candidates.append(cand)
+            else:
+                logger.error(f"Failed to enrich player {cand['player_id']}: {err}")
+
+        # Playwright fallback only for candidates blocked by Cloudflare
+        if blocked_candidates:
+            from playwright.async_api import async_playwright
+
+            logger.info(
+                f"{len(blocked_candidates)} profiles blocked by Cloudflare — launching Playwright fallback..."
+            )
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(headless=self.headless)
+                context = await browser.new_context(
+                    user_agent=IFA_USER_AGENT,
+                    viewport={"width": 1280, "height": 800},
+                )
+                page = await context.new_page()
+                for cand in blocked_candidates:
+                    p_id = cand["player_id"]
+                    try:
+                        html = await self.fetch_player_profile(page, p_id, season_id=season_id)
+                        snapshots.append(_build_snapshot(cand, html))
+                        if run_logger:
+                            run_logger.increment_players(1)
+                    except Exception as exc:
+                        logger.error(f"Failed to enrich player {p_id} via Playwright: {exc}")
+                await browser.close()
 
         if snapshots:
             append_player_snapshots(
@@ -286,33 +332,68 @@ class PlayerEnricher:
         return snapshots
 
     def extract_candidates_from_bronze(self, season_id: Optional[int] = None) -> list[dict[str, Any]]:
-        """Extract all candidate player appearances from existing Bronze Parquet files."""
-        pattern = self.bronze_dir.as_posix() + "/**/appearances.parquet"
+        """Extract latest player appearance per player_id joined with matches for real team_id."""
+        apps_pattern = self.bronze_dir.as_posix() + "/**/appearances.parquet"
+        matches_pattern = self.bronze_dir.as_posix() + "/**/matches.parquet"
         con = duckdb.connect()
         try:
-            query = f"""
-                SELECT DISTINCT player_id, player_name, team_name, season_id, league_id
-                FROM read_parquet('{pattern}', hive_partitioning=1)
-                WHERE player_id IS NOT NULL
-            """
-            if season_id is not None:
-                query += f" AND season_id = {season_id}"
+            season_filter = f" AND a.season_id = {season_id}" if season_id is not None else ""
+            # Check if any matches.parquet files exist for team_id resolution
+            has_matches = any(self.bronze_dir.glob("**/matches.parquet"))
+            if has_matches:
+                query = f"""
+                    SELECT
+                        a.player_id,
+                        a.player_name,
+                        a.team_name,
+                        CASE
+                            WHEN a.team_side = 'home' THEN m.home_team_id
+                            WHEN a.team_side = 'away' THEN m.away_team_id
+                            ELSE NULL
+                        END AS team_id,
+                        a.season_id,
+                        a.league_id
+                    FROM read_parquet('{apps_pattern}', hive_partitioning=1) a
+                    LEFT JOIN read_parquet('{matches_pattern}', hive_partitioning=1) m
+                        ON a.match_id = m.match_id
+                    WHERE a.player_id IS NOT NULL{season_filter}
+                    QUALIFY ROW_NUMBER() OVER (
+                        PARTITION BY a.player_id
+                        ORDER BY m.match_date DESC NULLS LAST, a.match_id DESC
+                    ) = 1
+                """
+            else:
+                query = f"""
+                    SELECT
+                        a.player_id,
+                        a.player_name,
+                        a.team_name,
+                        CAST(NULL AS BIGINT) AS team_id,
+                        a.season_id,
+                        a.league_id
+                    FROM read_parquet('{apps_pattern}', hive_partitioning=1) a
+                    WHERE a.player_id IS NOT NULL{season_filter}
+                    QUALIFY ROW_NUMBER() OVER (
+                        PARTITION BY a.player_id
+                        ORDER BY a.match_id DESC
+                    ) = 1
+                """
             rows = con.execute(query).fetchall()
         except Exception as exc:
-            logger.warning(f"Could not load appearances from {pattern}: {exc}")
+            logger.warning(f"Could not load appearances from {apps_pattern}: {exc}")
             return []
         finally:
             con.close()
 
         candidates: list[dict[str, Any]] = []
-        for p_id, p_name, t_name, s_id, l_id in rows:
+        for p_id, p_name, t_name, t_id, s_id, l_id in rows:
             if p_id is None:
                 continue
             candidates.append({
                 "player_id": int(p_id),
                 "player_name": p_name,
                 "team_name": t_name,
-                "team_id": None,  # Will be enriched from profile or match metadata
+                "team_id": int(t_id) if t_id is not None else None,
                 "season_id": int(s_id) if s_id is not None else None,
                 "league_id": int(l_id) if l_id is not None else None,
             })

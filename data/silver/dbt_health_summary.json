@@ -1,0 +1,754 @@
+{
+  "generated_at": "2026-12-26T17:22:47.877159Z",
+  "elapsed_time": 2.25,
+  "models_count": 11,
+  "snapshots_count": 1,
+  "total_tests": 106,
+  "passed": 106,
+  "failed": 0,
+  "warned": 0,
+  "details": [
+    {
+      "test_name": "not_null_dim_dates_date_key",
+      "model_tested": "dim_dates",
+      "status": "PASS",
+      "duration_sec": 0.038,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_dates_full_date",
+      "model_tested": "dim_dates",
+      "status": "PASS",
+      "duration_sec": 0.036,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_dates_is_weekend_matchday",
+      "model_tested": "dim_dates",
+      "status": "PASS",
+      "duration_sec": 0.069,
+      "failures": 0
+    },
+    {
+      "test_name": "unique_dim_dates_date_key",
+      "model_tested": "dim_dates",
+      "status": "PASS",
+      "duration_sec": 0.062,
+      "failures": 0
+    },
+    {
+      "test_name": "unique_dim_dates_full_date",
+      "model_tested": "dim_dates",
+      "status": "PASS",
+      "duration_sec": 0.065,
+      "failures": 0
+    },
+    {
+      "test_name": "accepted_values_dim_leagues_category__Senior__Youth",
+      "model_tested": "dim_leagues",
+      "status": "PASS",
+      "duration_sec": 0.053,
+      "failures": 0
+    },
+    {
+      "test_name": "accepted_values_dim_leagues_tier__Senior_Tier_3__Senior_Tier_4__Senior_Tier_5__U19_Tier_2",
+      "model_tested": "dim_leagues",
+      "status": "PASS",
+      "duration_sec": 0.053,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_leagues_category",
+      "model_tested": "dim_leagues",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_leagues_league_id",
+      "model_tested": "dim_leagues",
+      "status": "PASS",
+      "duration_sec": 0.043,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_leagues_league_name_en",
+      "model_tested": "dim_leagues",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_leagues_league_name_he",
+      "model_tested": "dim_leagues",
+      "status": "PASS",
+      "duration_sec": 0.042,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_leagues_season_id",
+      "model_tested": "dim_leagues",
+      "status": "PASS",
+      "duration_sec": 0.04,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_leagues_tier",
+      "model_tested": "dim_leagues",
+      "status": "PASS",
+      "duration_sec": 0.043,
+      "failures": 0
+    },
+    {
+      "test_name": "unique_dim_leagues_league_id",
+      "model_tested": "dim_leagues",
+      "status": "PASS",
+      "duration_sec": 0.038,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_players_full_name",
+      "model_tested": "dim_players",
+      "status": "PASS",
+      "duration_sec": 0.037,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_players_is_current",
+      "model_tested": "dim_players",
+      "status": "PASS",
+      "duration_sec": 0.038,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_players_player_id",
+      "model_tested": "dim_players",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "unique_dim_players_player_id",
+      "model_tested": "dim_players",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_teams_team_id",
+      "model_tested": "dim_teams",
+      "status": "PASS",
+      "duration_sec": 0.068,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_teams_team_name_normalized",
+      "model_tested": "dim_teams",
+      "status": "PASS",
+      "duration_sec": 0.064,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_dim_teams_team_name_raw",
+      "model_tested": "dim_teams",
+      "status": "PASS",
+      "duration_sec": 0.064,
+      "failures": 0
+    },
+    {
+      "test_name": "unique_dim_teams_team_id",
+      "model_tested": "dim_teams",
+      "status": "PASS",
+      "duration_sec": 0.049,
+      "failures": 0
+    },
+    {
+      "test_name": "il_scout_engine",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "il_scout_engine",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.033,
+      "failures": 0
+    },
+    {
+      "test_name": "il_scout_engine",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.035,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_appearances_appearance_key",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.037,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_appearances_date_key",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_appearances_is_clean_sheet",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.04,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_appearances_league_id",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.044,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_appearances_match_id",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.042,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_appearances_minutes_played",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.038,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_appearances_opponent_team_id",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.033,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_appearances_player_id",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.04,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_appearances_season_id",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.043,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_appearances_team_id",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.04,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_fact_match_appearances_date_key__date_key__ref_dim_dates_",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.038,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_fact_match_appearances_league_id__league_id__ref_dim_leagues_",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.053,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_fact_match_appearances_opponent_team_id__team_id__ref_dim_teams_",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.053,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_fact_match_appearances_player_id__player_id__ref_dim_players_",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.045,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_fact_match_appearances_team_id__team_id__ref_dim_teams_",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "unique_fact_match_appearances_appearance_key",
+      "model_tested": "fact_match_appearances",
+      "status": "PASS",
+      "duration_sec": 0.015,
+      "failures": 0
+    },
+    {
+      "test_name": "accepted_values_fact_match_events_event_type__goal__yellow_card__red_card__substitution",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_events_date_key",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.036,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_events_event_key",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.036,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_events_event_seq",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.038,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_events_event_type",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_events_league_id",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.042,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_events_match_id",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.043,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_fact_match_events_team_id",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.047,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_fact_match_events_date_key__date_key__ref_dim_dates_",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.05,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_fact_match_events_league_id__league_id__ref_dim_leagues_",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.048,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_fact_match_events_player_id__player_id__ref_dim_players_",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.04,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_fact_match_events_team_id__team_id__ref_dim_teams_",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.048,
+      "failures": 0
+    },
+    {
+      "test_name": "unique_fact_match_events_event_key",
+      "model_tested": "fact_match_events",
+      "status": "PASS",
+      "duration_sec": 0.032,
+      "failures": 0
+    },
+    {
+      "test_name": "accepted_values_mart_breakout_prospects_tier__Senior_Tier_3__Senior_Tier_4__Senior_Tier_5__U19_Tier_2",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.038,
+      "failures": 0
+    },
+    {
+      "test_name": "il_scout_engine",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_breakout_index",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_is_sudden_role_breakout",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_is_u21_ironman",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_is_youth_senior_callup",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_league_id",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.042,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_league_z_score",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_minutes_played",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_minutes_trend_delta",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.042,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_npg_per_90",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_pct_available_minutes",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_player_id",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.043,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_prospect_key",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.043,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_red_cards",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.044,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_season_avg_minutes",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.039,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_season_id",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_team_goal_share_pct",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.042,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_team_id",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_tier",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_breakout_prospects_yellow_cards",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.047,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_mart_breakout_prospects_league_id__league_id__ref_dim_leagues_",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.049,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_mart_breakout_prospects_player_id__player_id__ref_dim_players_",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.05,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_mart_breakout_prospects_team_id__team_id__ref_dim_teams_",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.05,
+      "failures": 0
+    },
+    {
+      "test_name": "unique_mart_breakout_prospects_prospect_key",
+      "model_tested": "mart_breakout_prospects",
+      "status": "PASS",
+      "duration_sec": 0.013,
+      "failures": 0
+    },
+    {
+      "test_name": "accepted_values_mart_player_season_stats_tier__Senior_Tier_3__Senior_Tier_4__Senior_Tier_5__U19_Tier_2",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_appearances",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_category",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.043,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_goals",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_league_id",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.04,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_league_name_en",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_minutes_played",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_npg_per_90",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_player_id",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.04,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_player_name",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.04,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_player_season_league_key",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_red_cards",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.042,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_season_id",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_starts",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.051,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_sub_appearances",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.05,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_team_goal_share",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.046,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_team_goal_share_pct",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.042,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_team_id",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.04,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_team_name",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.041,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_tier",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.042,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_total_team_goals",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.046,
+      "failures": 0
+    },
+    {
+      "test_name": "not_null_mart_player_season_stats_yellow_cards",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.046,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_mart_player_season_stats_league_id__league_id__ref_dim_leagues_",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.047,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_mart_player_season_stats_player_id__player_id__ref_dim_players_",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.047,
+      "failures": 0
+    },
+    {
+      "test_name": "relationships_mart_player_season_stats_team_id__team_id__ref_dim_teams_",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.023,
+      "failures": 0
+    },
+    {
+      "test_name": "unique_mart_player_season_stats_player_season_league_key",
+      "model_tested": "mart_player_season_stats",
+      "status": "PASS",
+      "duration_sec": 0.025,
+      "failures": 0
+    },
+    {
+      "test_name": "il_scout_engine",
+      "model_tested": "snap_players_scd2",
+      "status": "PASS",
+      "duration_sec": 0.043,
+      "failures": 0
+    }
+  ]
+}

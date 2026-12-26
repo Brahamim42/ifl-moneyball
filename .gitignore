@@ -21,6 +21,7 @@ data/*
 !data/bronze/**
 !data/silver/
 !data/silver/scout_warehouse.duckdb
+!data/silver/dbt_health_summary.json
 !data/**/.gitkeep
 output/*
 !output/.gitkeep

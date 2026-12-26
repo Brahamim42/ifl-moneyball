@@ -55,7 +55,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['Senior Tier 3', 'Senior Tier 4', 'U19 Tier 2']
+                values: ['Senior Tier 3', 'Senior Tier 4', 'Senior Tier 5', 'U19 Tier 2']
       - name: category
         description: "Division category (Senior or Youth)"
         tests:
@@ -106,7 +106,7 @@ models:
           - not_null
 
   - name: mart_breakout_prospects
-    description: "Scouting prospects mart evaluating players with >= 270 minutes using rolling 5-match window functions, 4 scouting flags, and composite breakout_index."
+    description: "Scouting prospects mart evaluating players meeting the configurable min_minutes_played threshold (default 45) using rolling 5-match window functions, 3 breakout flags, discipline/availability metrics, and composite breakout_index."
     columns:
       - name: prospect_key
         description: "Surrogate primary key MD5(player_id || '-' || season_id || '-' || league_id)"
@@ -147,17 +147,37 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['Senior Tier 3', 'Senior Tier 4', 'U19 Tier 2']
+                values: ['Senior Tier 3', 'Senior Tier 4', 'Senior Tier 5', 'U19 Tier 2']
       - name: minutes_played
-        description: "Total season minutes played (filtered for >= 270)"
+        description: "Total season minutes played (filtered by min_minutes_played var, default 45)"
         tests:
           - not_null
       - name: npg_per_90
         description: "Non-penalty goals per 90 minutes"
         tests:
           - not_null
+      - name: yellow_cards
+        description: "Season-to-date yellow cards received"
+        tests:
+          - not_null
+      - name: red_cards
+        description: "Season-to-date red cards received"
+        tests:
+          - not_null
       - name: team_goal_share_pct
         description: "Percentage of team goals scored by player"
+        tests:
+          - not_null
+      - name: pct_available_minutes
+        description: "Percentage of club's available match minutes played by the player (0-100%)"
+        tests:
+          - not_null
+      - name: season_avg_minutes
+        description: "Average minutes played per appearance across the season"
+        tests:
+          - not_null
+      - name: minutes_trend_delta
+        description: "Difference between rolling 5-match average minutes and season average minutes"
         tests:
           - not_null
       - name: league_z_score
@@ -173,7 +193,7 @@ models:
         tests:
           - not_null
       - name: is_youth_senior_callup
-        description: "Scouting flag: Player appearing in both U19 Noar and senior Liga Alef/Bet in snap_players_scd2"
+        description: "Scouting flag: Player appearing in or dual-registered across both Youth (U19) and Senior divisions"
         tests:
           - not_null
       - name: breakout_index

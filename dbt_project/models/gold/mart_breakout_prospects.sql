@@ -99,28 +99,66 @@ senior_league_minutes as (
     where l.category = 'Senior' or l.tier like 'Senior%'
     group by f.team_id, f.league_id, coalesce(f.season_id, l.season_id, 28)
 ),
-youth_senior_callup as (
+team_available_minutes as (
+    select
+        f.team_id,
+        f.league_id,
+        coalesce(f.season_id, l.season_id, 28) as season_id,
+        count(distinct f.match_id) * 90 as available_team_minutes
+    from {{ ref('fact_match_appearances') }} f
+    left join {{ ref('dim_leagues') }} l
+        on f.league_id = l.league_id
+    group by f.team_id, f.league_id, coalesce(f.season_id, l.season_id, 28)
+),
+player_category_participation as (
+    select
+        f.player_id,
+        l.category
+    from {{ ref('fact_match_appearances') }} f
+    join {{ ref('dim_leagues') }} l
+        on f.league_id = l.league_id
+    where f.minutes_played > 0
+      and l.category in ('Youth', 'Senior')
+    union
     select
         s.player_id,
-        case when count(distinct case 
-                    when dl.category = 'Youth' 
-                         or s.current_league_id in (102, 103) 
-                         or lower(coalesce(s.current_league_name, '')) like '%נוער%' 
-                         or lower(coalesce(s.current_league_name, '')) like '%noar%' 
-                    then 1 end) > 0
-                 and count(distinct case 
-                    when (dl.category = 'Senior' and dl.tier in ('Senior Tier 3', 'Senior Tier 4')) 
-                         or s.current_league_id in (61, 62, 71, 72, 73, 74) 
-                         or lower(coalesce(s.current_league_name, '')) like '%א%' 
-                         or lower(coalesce(s.current_league_name, '')) like '%ב%' 
-                         or lower(coalesce(s.current_league_name, '')) like '%alef%' 
-                         or lower(coalesce(s.current_league_name, '')) like '%bet%' 
-                    then 1 end) > 0
-        then true else false end as is_youth_senior_callup
+        dl.category
     from {{ ref('snap_players_scd2') }} s
-    left join {{ ref('dim_leagues') }} dl 
+    join {{ ref('dim_leagues') }} dl
         on s.current_league_id = dl.league_id
-    group by s.player_id
+    where dl.category in ('Youth', 'Senior')
+),
+youth_senior_by_category as (
+    select
+        player_id
+    from player_category_participation
+    group by player_id
+    having count(distinct case when category = 'Youth' then 1 end) > 0
+       and count(distinct case when category = 'Senior' then 1 end) > 0
+),
+youth_senior_by_dual_reg as (
+    select distinct
+        player_id
+    from {{ ref('snap_players_scd2') }}
+    where current_league_name like '%,%'
+      and (current_league_name like '%נוער%' or current_league_name like '%נערים%')
+      and (
+          current_league_name like '%(א %'
+          or current_league_name like '%(ב %'
+          or current_league_name like '%(ג %'
+          or current_league_name like '%(על%'
+          or current_league_name like '%(לאומית%'
+      )
+),
+youth_senior_callup as (
+    select
+        player_id,
+        true as is_youth_senior_callup
+    from (
+        select player_id from youth_senior_by_category
+        union
+        select player_id from youth_senior_by_dual_reg
+    ) combined
 ),
 league_benchmarks as (
     select
@@ -155,8 +193,21 @@ calculated_prospects as (
         cast(pss.minutes_played as integer) as minutes_played,
         cast(pss.goals as integer) as goals,
         cast(pss.npg_per_90 as double) as npg_per_90,
+        cast(pss.yellow_cards as integer) as yellow_cards,
+        cast(pss.red_cards as integer) as red_cards,
         cast(pss.total_team_goals as integer) as total_team_goals,
         cast(pss.team_goal_share_pct as double) as team_goal_share_pct,
+        cast(case
+            when coalesce(tam.available_team_minutes, 0) > 0
+            then least(100.0, round(cast(pss.minutes_played as double) * 100.0 / tam.available_team_minutes, 1))
+            else 0.0
+        end as double) as pct_available_minutes,
+        cast(coalesce(round(cast(pss.minutes_played as double) / nullif(pss.appearances, 0), 1), 0.0) as double) as season_avg_minutes,
+        cast(round(
+            coalesce(lr.rolling_avg_minutes_5, cast(pss.minutes_played as double) / nullif(pss.appearances, 0), 0.0)
+            - coalesce(cast(pss.minutes_played as double) / nullif(pss.appearances, 0), 0.0),
+            1
+        ) as double) as minutes_trend_delta,
         cast(coalesce(lr.rolling_avg_minutes_5, cast(pss.minutes_played as double)) as double) as rolling_avg_minutes_5,
         cast(coalesce(lr.rolling_minutes_5, pss.minutes_played) as integer) as rolling_minutes_5,
         cast(coalesce(lr.rolling_goals_5, pss.goals) as integer) as rolling_goals_5,
@@ -193,6 +244,10 @@ calculated_prospects as (
         on pss.team_id = slm.team_id
         and pss.league_id = slm.league_id
         and pss.season_id = slm.season_id
+    left join team_available_minutes tam
+        on pss.team_id = tam.team_id
+        and pss.league_id = tam.league_id
+        and pss.season_id = tam.season_id
     left join youth_senior_callup ysc
         on pss.player_id = ysc.player_id
     left join league_benchmarks lb
@@ -221,8 +276,13 @@ select
     minutes_played,
     goals,
     npg_per_90,
+    yellow_cards,
+    red_cards,
     total_team_goals,
     team_goal_share_pct,
+    pct_available_minutes,
+    season_avg_minutes,
+    minutes_trend_delta,
     rolling_avg_minutes_5,
     rolling_minutes_5,
     rolling_goals_5,

@@ -1,10 +1,10 @@
 """Automated scouting reporting layer for il-scout-engine.
 
-Connects to DuckDB/MotherDuck Gold layer, queries top 15 breakout prospects,
-generates deterministic, strictly grounded 2-sentence Hebrew scouting notes,
+Connects to DuckDB/MotherDuck Gold layer, queries top breakout prospects,
+generates deterministic, strictly grounded 2-sentence English scouting notes,
 and renders:
-1. templates/sunday_digest.html (Responsive RTL Hebrew report)
-2. output/whatsapp_digest.txt (Clean WhatsApp/Telegram markdown summary)
+1. output/sunday_digest.html (Responsive English LTR report with <bdi> name safety)
+2. output/whatsapp_digest.txt (Clean English WhatsApp/Telegram markdown summary)
 3. output/sunday_digest.pdf (Optional PDF via weasyprint or Playwright Chromium)
 """
 
@@ -24,6 +24,12 @@ if str(_REPO_ROOT) not in sys.path:
 import duckdb
 from jinja2 import Environment, FileSystemLoader
 
+from src.reporting.scout_notes import (
+    SCOUT_TAG_META,
+    format_badge_labels,
+    generate_grounded_blurb,
+)
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -34,10 +40,10 @@ DEFAULT_DB_PATH = "data/silver/scout_warehouse.duckdb"
 DEFAULT_OUTPUT_DIR = "output"
 DEFAULT_TEMPLATE_PATH = "templates/sunday_digest.html"
 
-REGION_NAMES_HE = {
-    "all": "כל האזורים",
-    "north": "מחוז צפון",
-    "south": "מחוז דרום",
+REGION_LABELS = {
+    "all": "All Regions",
+    "north": "North Region",
+    "south": "South Region",
 }
 
 
@@ -78,12 +84,9 @@ def get_duckdb_connection(
                 f"\n{'='*70}\n"
                 f"[DuckDB Version Mismatch]\n"
                 f"Your active Python environment is using DuckDB {duckdb.__version__},\n"
-                f"but the warehouse database at '{path_obj}' was created with DuckDB 2.0.0.\n\n"
-                f"👉 Fix: Run using the repository's virtual environment:\n"
+                f"but the warehouse database at '{path_obj}' was created with a different DuckDB version.\n\n"
+                f"Fix: Run using the repository's virtual environment:\n"
                 f"  .\\.venv\\Scripts\\python.exe src/reporting/scout_digest.py --region All\n"
-                f"  Or activate the venv first:\n"
-                f"  .\\.venv\\Scripts\\Activate.ps1\n"
-                f"  python src/reporting/scout_digest.py --region All\n"
                 f"{'='*70}"
             ) from e
         raise
@@ -98,7 +101,6 @@ def fetch_top_prospects(
     region_filter = region.strip().lower()
     has_region_filter = region_filter != "all"
 
-    # Check if dim_leagues exists in warehouse to join region
     tables = [row[0] for row in con.execute("SHOW TABLES").fetchall()]
     has_dim_leagues = "dim_leagues" in tables
 
@@ -112,7 +114,7 @@ def fetch_top_prospects(
                 p.player_name,
                 p.team_id,
                 p.team_name,
-                p.league_name_en,
+                COALESCE(l.league_name_en, p.league_name_en) AS league_name_en,
                 p.tier,
                 p.category,
                 p.birth_date,
@@ -137,26 +139,28 @@ def fetch_top_prospects(
                 p.is_sudden_role_breakout,
                 p.is_youth_senior_callup,
                 p.breakout_index,
-                COALESCE(l.region, 'Unknown') as region,
-                COALESCE(l.league_name_he, p.league_name_en) as league_name_he
+                COALESCE(l.region, 'Unknown') AS region
             FROM mart_breakout_prospects p
             LEFT JOIN dim_leagues l ON p.league_id = l.league_id
         """
         if has_region_filter:
-            base_query += " WHERE LOWER(COALESCE(l.region, '')) = ?"
-            params = [region_filter, limit]
-            order_clause = " ORDER BY p.breakout_index DESC, p.minutes_played DESC, p.goals DESC LIMIT ?"
-            query = base_query + order_clause
-            cursor = con.execute(query, params)
+            query = (
+                base_query
+                + " WHERE LOWER(COALESCE(l.region, '')) = ?"
+                + " ORDER BY p.breakout_index DESC, p.minutes_played DESC, p.goals DESC LIMIT ?"
+            )
+            cursor = con.execute(query, [region_filter, limit])
         else:
-            order_clause = " ORDER BY p.breakout_index DESC, p.minutes_played DESC, p.goals DESC LIMIT ?"
-            query = base_query + order_clause
+            query = (
+                base_query
+                + " ORDER BY p.breakout_index DESC, p.minutes_played DESC, p.goals DESC LIMIT ?"
+            )
             cursor = con.execute(query, [limit])
     else:
-        # Fallback if only mart_breakout_prospects is loaded
-        base_query = "SELECT * FROM mart_breakout_prospects"
-        order_clause = " ORDER BY breakout_index DESC, minutes_played DESC, goals DESC LIMIT ?"
-        query = base_query + order_clause
+        query = (
+            "SELECT * FROM mart_breakout_prospects"
+            " ORDER BY breakout_index DESC, minutes_played DESC, goals DESC LIMIT ?"
+        )
         cursor = con.execute(query, [limit])
 
     columns = [desc[0] for desc in cursor.description]
@@ -167,7 +171,6 @@ def fetch_top_prospects(
         player = dict(zip(columns, row))
         player["rank"] = rank
 
-        # Ensure numeric values are formatted nicely
         player["breakout_index"] = float(round(player.get("breakout_index") or 0.0, 1))
         player["npg_per_90"] = float(round(player.get("npg_per_90") or 0.0, 2))
         player["team_goal_share_pct"] = float(round(player.get("team_goal_share_pct") or 0.0, 1))
@@ -180,17 +183,8 @@ def fetch_top_prospects(
         player["sub_appearances"] = int(player.get("sub_appearances") or 0)
         player["goals"] = int(player.get("goals") or 0)
         player["region"] = player.get("region") or "Unknown"
-        player["league_name_he"] = player.get("league_name_he") or player.get("league_name_en") or "ליגה ישראלית"
-
-        # Build list of badge tags
-        badges_list = []
-        if player.get("is_u21_ironman"):
-            badges_list.append("🛡️ U21 איירונמן")
-        if player.get("is_sudden_role_breakout"):
-            badges_list.append("⚡ פריצת תפקיד")
-        if player.get("is_youth_senior_callup"):
-            badges_list.append("🚀 קריאה מנוער")
-        player["badges_list"] = badges_list
+        player["league_name_en"] = player.get("league_name_en") or "Israeli Division"
+        player["badges_list"] = format_badge_labels(player)
 
         prospects.append(player)
 
@@ -198,55 +192,16 @@ def fetch_top_prospects(
     return prospects
 
 
-def generate_grounded_blurb(player: dict[str, Any]) -> str:
-    """Generate a strictly grounded, deterministic 2-sentence Hebrew scouting note.
-
-    100% numbers-driven from Gold warehouse metrics with zero invented traits.
-    """
-    name = player.get("player_name", "השחקן")
-    age = player.get("age")
-    age_str = f" (גיל {age})" if age is not None else ""
-    goals = player.get("goals", 0)
-    minutes = player.get("minutes_played", 0)
-    npg = player.get("npg_per_90", 0.0)
-    share = player.get("team_goal_share_pct", 0.0)
-    team = player.get("team_name", "קבוצתו")
-    score = player.get("breakout_index", 0.0)
-    z_score = player.get("league_z_score", 0.0)
-
-    # Sentence 1: Attacking output / minutes ratio
-    s1 = (
-        f"{name}{age_str} רשם העונה {goals} שערים ב-{minutes} דקות משחק במדי {team}, "
-        f"המהווים {share}% מסך שערי הקבוצה ובקצב של {npg} שערים ל-90 דקות."
-    )
-
-    # Sentence 2: Status, special breakout flag & breakout index
-    flag_details = []
-    if player.get("is_u21_ironman"):
-        flag_details.append("משלים מעל 80% מדקות הבוגרים כ-U21 איירונמן")
-    if player.get("is_sudden_role_breakout"):
-        flag_details.append("רושם פריצת תפקיד חדה בדקות האחרונות")
-    if player.get("is_youth_senior_callup"):
-        flag_details.append("משתלב בהצלחה בקריאה מליגת הנוער לבוגרים")
-
-    if flag_details:
-        flags_str = " ו" + " וכן ".join(flag_details)
-    else:
-        flags_str = f" עם ציון תקן הבקעה של {z_score} ביחס לליגה"
-
-    s2 = f"הוא מוביל את דירוג הפורצים עם מדד Breakout Index של {score}{flags_str}."
-
-    return f"{s1} {s2}"
-
-
 def generate_scouting_blurbs(players: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Populate strictly grounded 2-sentence Hebrew scouting notes on each player record."""
+    """Populate strictly grounded 2-sentence English scouting notes on each player record."""
     if not players:
         return players
 
-    logger.info(f"Generating grounded Hebrew scouting notes for {len(players)} players...")
+    logger.info(f"Generating grounded English scouting notes for {len(players)} players...")
     for p in players:
-        p["ai_blurb"] = generate_grounded_blurb(p)
+        p["scout_note"] = generate_grounded_blurb(p)
+        # Retain ai_blurb alias for backward compatibility with any external template
+        p["ai_blurb"] = p["scout_note"]
 
     return players
 
@@ -256,9 +211,8 @@ def render_html_digest(
     region: str = "All",
     template_path: str = DEFAULT_TEMPLATE_PATH,
     output_path: str = "output/sunday_digest.html",
-    model_name: str = "",
 ) -> str:
-    """Render the Jinja2 RTL Hebrew template to an HTML report file."""
+    """Render the Jinja2 English LTR template to an HTML report file."""
     tmpl_file = Path(template_path)
     if not tmpl_file.is_absolute():
         tmpl_file = _REPO_ROOT / tmpl_file
@@ -269,29 +223,27 @@ def render_html_digest(
     )
     template = env.get_template(tmpl_file.name)
 
-    # Compute high-level metadata & summary metrics
     region_lower = region.strip().lower()
-    region_he = REGION_NAMES_HE.get(region_lower, f"מחוז {region}")
+    region_label = REGION_LABELS.get(region_lower, f"{region.title()} Region")
 
     avg_breakout = (
         round(sum(p.get("breakout_index", 0.0) for p in prospects) / len(prospects), 1)
         if prospects
         else 0.0
     )
-
     top_scorer = max(prospects, key=lambda x: x.get("goals", 0)) if prospects else None
     ironman_count = sum(1 for p in prospects if p.get("is_u21_ironman"))
 
     metadata = {
         "region_filter": region,
-        "region_he": region_he,
-        "generated_at": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
+        "region_label": region_label,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "total_prospects": len(prospects),
         "avg_breakout_index": avg_breakout,
         "top_scorer_name": top_scorer.get("player_name", "-") if top_scorer else "-",
         "top_scorer_goals": top_scorer.get("goals", 0) if top_scorer else 0,
         "ironman_count": ironman_count,
-        "model_name": model_name,
+        "tag_legend": SCOUT_TAG_META,
     }
 
     rendered_html = template.render(
@@ -305,7 +257,7 @@ def render_html_digest(
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(rendered_html, encoding="utf-8")
 
-    logger.info(f"Rendered RTL HTML scouting digest to: {out_file}")
+    logger.info(f"Rendered English LTR HTML scouting digest to: {out_file}")
     return rendered_html
 
 
@@ -314,25 +266,26 @@ def export_whatsapp_digest(
     region: str = "All",
     output_path: str = "output/whatsapp_digest.txt",
 ) -> str:
-    """Export clean WhatsApp/Telegram markdown text summary."""
+    """Export clean English WhatsApp/Telegram markdown text summary."""
     region_lower = region.strip().lower()
-    region_he = REGION_NAMES_HE.get(region_lower, f"מחוז {region}")
-    now_str = datetime.now(timezone.utc).strftime("%d/%m/%Y")
+    region_label = REGION_LABELS.get(region_lower, f"{region.title()} Region")
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     lines = [
-        "⚽ *דוח סקאוטינג שבועי | IL-Scout-Engine*",
-        f"📅 *תאריך:* {now_str} | *מחוז:* {region_he}",
-        f"🎯 *טופ {len(prospects)} פרוספקטים פורצים (U21/U23)*",
+        "⚽ *Weekly Scouting Digest | IL-Scout-Engine*",
+        f"📅 *Date:* {now_str} | *Scope:* {region_label}",
+        f"🎯 *Top {len(prospects)} Breakout Prospects (U21 / U23)*",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━",
         "",
     ]
 
     for p in prospects:
         rank = p.get("rank", 1)
-        name = p.get("player_name", "שחקן")
-        age = p.get("age", 20)
-        team = p.get("team_name", "קבוצה")
-        league = p.get("league_name_he", "ליגה")
+        name = p.get("player_name", "Player")
+        raw_age = p.get("age")
+        age_str = f" (age {raw_age})" if raw_age is not None else ""
+        team = p.get("team_name", "Club")
+        league = p.get("league_name_en", "League")
         reg = p.get("region", "")
         score = p.get("breakout_index", 0.0)
         goals = p.get("goals", 0)
@@ -342,27 +295,27 @@ def export_whatsapp_digest(
         r_goals = p.get("rolling_goals_5", 0)
         r_npg = p.get("rolling_npg_per_90", 0.0)
         z_score = p.get("league_z_score", 0.0)
-        blurb = p.get("ai_blurb", "")
+        note = p.get("scout_note") or p.get("ai_blurb", "")
         badges = p.get("badges_list", [])
 
-        age = p.get("age")
-        age_str = f" (גיל {age})" if age is not None else ""
+        goals_word = "goal" if goals == 1 else "goals"
+        r_goals_word = "goal" if r_goals == 1 else "goals"
         lines.append(f"*{rank}. {name}*{age_str} | *{team}*")
-        lines.append(f"🏆 *ליגה:* {league} ({reg})")
-        lines.append(f"🔥 *Breakout Index:* *{score}*")
-        lines.append(f"📊 *מדדים:* {goals} שערים ב-{mins}' ({npg} ל-90) | {share}% משערי הקבוצה")
-        lines.append(f"⚡ *מגמה (5 אחרונים):* {r_goals} שערים ({r_npg}/90) | Z-Score: {z_score}")
+        lines.append(f"🏆 *League:* {league} ({reg})")
+        lines.append(f"🔥 *Breakout Index:* *{score:.1f}*")
+        lines.append(f"📊 *Stats:* {goals} {goals_word} in {mins}' ({npg:.2f}/90) | {share:.1f}% team goal share")
+        lines.append(f"⚡ *Last 5 Form:* {r_goals} {r_goals_word} ({r_npg:.2f}/90) | Z-Score: {z_score:+.2f}")
 
         if badges:
-            lines.append(f"🏷️ *תגים:* {' | '.join(badges)}")
+            lines.append(f"🏷️ *Tags:* {' | '.join(badges)}")
 
-        lines.append("📋 *הערת סקאוט אנליטית:*")
-        lines.append(f"{blurb}")
+        lines.append("📋 *Analytical Scout Note:*")
+        lines.append(note)
         lines.append("")
         lines.append("━━━━━━━━━━━━━━━━━━━━━━━━━━")
         lines.append("")
 
-    lines.append("📌 *הופק אוטומטית ע\"י שכבת ה-Gold של מנוע הסקאוטינג הישראלי (il-scout-engine)*")
+    lines.append("📌 *Auto-generated from the Gold layer of il-scout-engine.*")
 
     digest_text = "\n".join(lines)
 
@@ -372,7 +325,7 @@ def export_whatsapp_digest(
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(digest_text, encoding="utf-8")
 
-    logger.info(f"Exported WhatsApp digest to: {out_file}")
+    logger.info(f"Exported English WhatsApp digest to: {out_file}")
     return digest_text
 
 
@@ -409,9 +362,9 @@ def export_pdf_digest(
         out_file = _REPO_ROOT / out_file
     out_file.parent.mkdir(parents=True, exist_ok=True)
 
-    # 1. Try weasyprint
     try:
         from weasyprint import HTML  # type: ignore
+
         logger.info("Generating PDF with weasyprint...")
         HTML(string=html_content).write_pdf(str(out_file))
         logger.info(f"PDF successfully generated via weasyprint: {out_file}")
@@ -421,7 +374,6 @@ def export_pdf_digest(
     except Exception as e:
         logger.warning(f"weasyprint PDF generation failed: {e}. Trying Playwright Chromium.")
 
-    # 2. Try Playwright Chromium with strict timeout to prevent sandbox hangs
     try:
         import concurrent.futures
 
@@ -436,7 +388,7 @@ def export_pdf_digest(
     except ImportError:
         logger.debug("Playwright not installed, skipping PDF generation")
     except TimeoutError:
-        logger.warning("Playwright Chromium PDF generation timed out (sandbox/environment restriction). Skipping.")
+        logger.warning("Playwright Chromium PDF generation timed out. Skipping.")
     except Exception as e:
         logger.warning(f"Playwright Chromium PDF generation skipped or failed: {e}")
 
@@ -463,17 +415,14 @@ def run_digest(
     whatsapp_path = out_dir / "whatsapp_digest.txt"
     pdf_path = out_dir / "sunday_digest.pdf"
 
-    # Step 1: Query Gold Layer
     con = get_duckdb_connection(db_path=db_path, motherduck=motherduck, read_only=True)
     try:
         prospects = fetch_top_prospects(con=con, region=region, limit=limit)
     finally:
         con.close()
 
-    # Step 2: Generate Grounded Scouting Notes
     prospects = generate_scouting_blurbs(players=prospects)
 
-    # Step 3: Render Jinja2 RTL HTML
     html_content = render_html_digest(
         prospects=prospects,
         region=region,
@@ -481,14 +430,12 @@ def run_digest(
         output_path=str(html_path),
     )
 
-    # Step 4: Export WhatsApp / Telegram Markdown
-    whatsapp_text = export_whatsapp_digest(
+    export_whatsapp_digest(
         prospects=prospects,
         region=region,
         output_path=str(whatsapp_path),
     )
 
-    # Step 5: Optional PDF Export
     pdf_generated = False
     if generate_pdf:
         pdf_generated = export_pdf_digest(
@@ -517,7 +464,7 @@ def _ensure_utf8_stdio() -> None:
                 pass
 
 
-def main():
+def main() -> None:
     """CLI entrypoint for scout digest generation."""
     _ensure_utf8_stdio()
     parser = argparse.ArgumentParser(

@@ -137,6 +137,8 @@ jobs:
           echo "Executing dbt build (staging views -> silver star schema & SCD2 -> gold marts + tests)..."
           cd dbt_project
           uv run dbt build
+          cd ..
+          uv run python src/utils/export_dbt_health.py
 
       - name: Refresh Local DuckDB Warehouse (When Prod Target Is MotherDuck)
         if: steps.dbt_build.outcome == 'success'
@@ -161,7 +163,7 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/bronze/ data/silver/scout_warehouse.duckdb
+          git add data/bronze/ data/silver/scout_warehouse.duckdb data/silver/dbt_health_summary.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: sync bronze data & scout_warehouse.duckdb"
             for attempt in 1 2 3; do
@@ -217,7 +219,7 @@ jobs:
           MOTHERDUCK_DATABASE: ${{ secrets.MOTHERDUCK_DATABASE || 'md:il_scout_engine' }}
           DBT_TARGET: ${{ secrets.MOTHERDUCK_TOKEN != '' && 'prod' || 'dev' }}
         run: |
-          echo "Generating Sunday Scouting Digest with Jinja2 RTL templates..."
+          echo "Generating Sunday Scouting Digest (English LTR HTML & Markdown)..."
           uv run python src/reporting/scout_digest.py --region All
 
       - name: Archive Scouting Digest Artifacts

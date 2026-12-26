@@ -192,11 +192,12 @@ class IFAParser:
                         is_c = "(C)" in raw_name
                         clean_name = re.sub(r"-\s*\((GK|C)\)", "", raw_name).strip()
 
-                        moves_text = moves_el.text(strip=True) if moves_el else ""
+                        moves_text = moves_el.text(separator=" ", strip=True) if moves_el else ""
 
                         sub_in_m = re.search(r"נכנס\s*(?:דקה)?\s*(\d+)", moves_text)
                         sub_out_m = re.search(r"יצא\s*(?:דקה)?\s*(\d+)", moves_text)
-                        yellow_m = re.search(r"כרטיס\s*צהוב\s*(?:דקה)?\s*(\d+)", moves_text)
+                        yellow_m = re.search(r"(?<!2\s)כרטיס\s*צהוב\s*(?:דקה)?\s*(\d+)", moves_text)
+                        yellow2_m = re.search(r"2\s*כרטיס\s*צהוב\s*(?:דקה)?\s*(\d+)", moves_text)
                         red_m = re.search(r"כרטיס\s*אדום\s*(?:דקה)?\s*(\d+)", moves_text)
                         goal_matches = re.findall(r"שער\s*(?:דקה)?\s*(\d+)", moves_text)
 
@@ -204,17 +205,20 @@ class IFAParser:
                         sub_out = int(sub_out_m.group(1)) if sub_out_m else None
                         yellow = int(yellow_m.group(1)) if yellow_m else None
                         red = int(red_m.group(1)) if red_m else None
+                        if red is None and yellow2_m is not None:
+                            red = int(yellow2_m.group(1))
                         goals = [int(g) for g in goal_matches]
 
                         # Calculate exact minutes played
                         if is_bench:
                             minutes = 0
                         elif is_starter:
-                            end_min = red if red else (sub_out if sub_out else 90)
-                            minutes = end_min
+                            end_candidates = [m for m in (sub_out, red) if m is not None]
+                            minutes = min(end_candidates) if end_candidates else 90
                         else:
                             start_min = sub_in if sub_in is not None else 0
-                            end_min = red if red else (sub_out if sub_out else 90)
+                            end_candidates = [m for m in (sub_out, red) if m is not None]
+                            end_min = min(end_candidates) if end_candidates else 90
                             minutes = max(0, end_min - start_min)
 
                         app = PlayerAppearance(

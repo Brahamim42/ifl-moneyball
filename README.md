@@ -1,59 +1,67 @@
-# `il-scout-engine` — Israeli Lower-League & Youth Football Scouting Lakehouse
+# il-scout-engine
 
-[![CI/CD Weekly Scout Sync](https://github.com/Brahamim42/ifl-moneyball/actions/workflows/weekly_scout_sync.yml/badge.svg)](https://github.com/Brahamim42/ifl-moneyball/actions/workflows/weekly_scout_sync.yml)
-[![dbt Tests](https://img.shields.io/badge/dbt%20tests-110%20passing-brightgreen.svg)](dbt_project/)
-[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](pyproject.toml)
-[![uv](https://img.shields.io/badge/package%20manager-uv-blueviolet.svg)](https://github.com/astral-sh/uv)
-[![DuckDB](https://img.shields.io/badge/warehouse-DuckDB%20%7C%20MotherDuck-FFF000.svg)](https://duckdb.org/)
-[![Playwright](https://img.shields.io/badge/crawler-Playwright%20Async-2EAD33.svg)](https://playwright.dev/)
-[![Streamlit](https://img.shields.io/badge/explorer-Streamlit%20RTL-FF4B4B.svg)](app.py)
+[![Weekly Scout Sync](https://github.com/Brahamim42/ifl-moneyball/actions/workflows/weekly_scout_sync.yml/badge.svg)](https://github.com/Brahamim42/ifl-moneyball/actions/workflows/weekly_scout_sync.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)
+![DuckDB + dbt](https://img.shields.io/badge/warehouse-DuckDB%20%7C%20dbt-FFF000.svg)
 
-> An end-to-end,**Data Engineering & Lakehouse Scouting Platform** that discovers and tracks undervalued U21/U23 breakout football prospects across Israel's lower senior tiers and top youth divisions.
+An automated data pipeline and scouting dashboard for Israel's lower senior football divisions and U19 youth leagues.
 
----
-
-## Executive Summary & The Business Problem
-
-### The Israeli Football Scouting Void
-In professional Israeli football, clubs in the top two divisions (**Ligat Ha'Al** and **Liga Leumit**) rely on expensive commercial scouting platforms (Wyscout, InStat / Hudl). However, tiers 3 and 4 (**Liga Alef** and **Liga Bet**) along with the U19 youth leagues (**Liga Leumit LaNoar**) have **virtually zero automated data infrastructure or performance analytics**.
-
-This data void creates significant inefficiencies:
-* **Overlooked Breakout Prospects:** High-upside U19/U21 players playing senior football in Tier 3–5 or dominating youth divisions remain invisible to professional clubs and scouting agencies until they are older or priced up.
-* **No Centralized Transfer Tracking:** Hundreds of lower-league players move between clubs during the season; without point-in-time tracking, historical performance data gets misattributed to new clubs.
-* **Hebrew Text & Disparate Formats:** Match sheets, lineups, disciplinary events, and player biographies on the Israel Football Association ([football.org.il](https://www.football.org.il/)) portal are rendered in non-standardized Hebrew DOM structures without a public REST API.
-
-### The Solution: `il-scout-engine`
-`il-scout-engine` democratizes lower-tier scouting by turning the IFA portal into a **zero-cost, decoupled cloud lakehouse**:
-1. **Automated Ingestion (Bronze):** Async Playwright crawls all 8 target divisions, enforces strict Pydantic v2 data contracts, maintains an idempotent match watermark with lookback windows, and stores immutable Hive-partitioned Parquet files backed up to Cloudflare R2 / AWS S3.
-2. **Kimball Star Schema & SCD Type 2 (Silver):** DuckDB / MotherDuck orchestrated by `dbt-duckdb` models match appearances and in-game events into clean facts and dimensions, featuring **Slowly Changing Dimensions (SCD Type 2)** to accurately preserve historical club affiliations across mid-season transfers.
-3. **Advanced Scouting Marts (Gold):** Computes rolling 5-match window metrics, Non-Penalty Goals per 90 (`npg_per_90`), team goal share (`team_goal_share_pct`), league Z-Scores (`league_z_score`), scout flags (`is_u21_ironman`, `is_sudden_role_breakout`, `is_youth_senior_callup`), and a weighted **`breakout_index` (0–100)**.
-4. **Scouting Digest & UI (Intelligence):** Generates strictly fact-based Hebrew scouting notes delivered in an RTL HTML Sunday Digest and WhatsApp summaries, while an interactive 3-tab **Streamlit Explorer** gives scouts immediate talent discovery.
-5. **CI/CD & Observability:** GitHub Actions runs weekend cron syncs, dispatches failure webhook alerts (Telegram/email), and continuously publishes `dbt docs` lineage graphs to GitHub Pages.
+- **Data source:** Israel Football Association ([football.org.il](https://www.football.org.il/))
+- **dbt Lineage Docs:** [brahamim42.github.io/ifl-moneyball](https://brahamim42.github.io/ifl-moneyball/)
 
 ---
 
-## Target Scope: The 8 IFA Leagues
+## Why This Exists
 
-All crawler and warehouse logic is parameterized via [`config/leagues.yaml`](config/leagues.yaml) across 8 official IFA divisions:
+Clubs in Israel's top two divisions (Ligat Ha'Al and Liga Leumit) use commercial platforms like Wyscout and InStat. Below that—Liga Alef, Liga Bet, Liga Gimel, and the U19 youth leagues—match sheets live as unstructured Hebrew HTML pages with no public API, no cumulative player stats, and no transfer history.
 
-| # | Division (English) | Official IFA Name (Hebrew) | Tier / Category | Region | Standard URL Pattern |
-| :-: | :--- | :--- | :--- | :--- | :--- |
-| **1** | **Liga Alef North** | ליגה א' צפון | Senior Tier 3 | North | `league_id=61` |
-| **2** | **Liga Alef South** | ליגה א' דרום | Senior Tier 3 | South | `league_id=62` |
-| **3** | **Liga Bet North A** | ליגה ב' צפון א' | Senior Tier 4 | North | `league_id=71` |
-| **4** | **Liga Bet North B** | ליגה ב' צפון ב' | Senior Tier 4 | North | `league_id=72` |
-| **5** | **Liga Bet South A** | ליגה ב' דרום א' | Senior Tier 4 | South | `league_id=73` |
-| **6** | **Liga Bet South B** | ליגה ב' דרום ב' | Senior Tier 4 | South | `league_id=74` |
-| **7** | **Liga Leumit LaNoar North** | ליגה לאומית לנוער צפון | U19 Tier 2 | North | `league_id=102` |
-| **8** | **Liga Leumit LaNoar South** | ליגה לאומית לנוער דרום | U19 Tier 2 | South | `league_id=103` |
+`il-scout-engine` turns those match sheets into a queryable DuckDB warehouse, tracks mid-season club transfers with SCD Type 2 snapshots, ranks undervalued U21/U23 prospects, and publishes both a 5-tab Streamlit explorer and a weekly scouting digest.
 
 ---
 
-## Kimball Star Schema & SCD Type 2 Transfer Tracking
+## Architecture
 
-### Dimensional Data Model (ERD)
+1. **Ingestion (`src/ingest/`, `src/parsers/`) — Bronze**
+   - Concurrent HTTP-first crawler (`urllib.request`, 6 polite workers) with automatic Playwright Chromium fallback if Cloudflare challenges a request.
+   - Multi-cycle round discovery handles leagues that split seasons into separate cycles (`סבב 1` / `סבב 2`) without dropping earlier rounds.
+   - Pydantic v2 schemas validate match metadata, lineups, cards, substitutions, and player profiles before writing Hive-partitioned Parquet files under `data/bronze/` (with optional Cloudflare R2 / S3 sync).
+   - Incremental match watermarking skips already-ingested matches unless within `--lookback-days N`. Every run logs metrics to `data/bronze/etl_run_logs.parquet`.
 
-The Silver layer transforms raw Bronze structures into an enterprise Kimball Star Schema:
+2. **Warehouse Modeling (`dbt_project/`) — Silver**
+   - DuckDB (local) or MotherDuck (prod) orchestrated with `dbt-duckdb`.
+   - **Facts:** `fact_match_appearances` (incremental `merge` on `(match_id, player_id)`) and `fact_match_events` (goals, cards, substitutions).
+   - **Dimensions:** `dim_players`, `dim_teams` (with Hebrew club-prefix normalization macro), `dim_leagues`, and `dim_dates`.
+   - **SCD Type 2 (`snap_players_scd2`):** Tracks club and league changes on `['current_team_name_normalized', 'current_league_id']` so historical goals stay tied to the club a player represented at the time. `dim_players` overlays latest Type 1 attributes (`birth_date`, resolved `current_team_id`, and unmasked names) so late profile enrichment never triggers fake transfer rows.
+
+3. **Scouting Marts (`dbt_project/models/gold/`) — Gold**
+   - `mart_player_season_stats`: Season-to-date totals per `(player_id, season_id, league_id)`.
+   - `mart_breakout_prospects`: Rolling 5-match window metrics, non-penalty goals per 90 (`npg_per_90`), team goal share, league z-score, availability %, discipline, scouting flags, and a 0–100 `breakout_index`.
+
+4. **Reporting & Explorer (`app.py`, `src/dashboard/`, `src/reporting/`)**
+   - Modular 5-tab English LTR Streamlit app (Hebrew player and club names stay isolated in `<bdi>` tags so punctuation and numbers render cleanly).
+   - Deterministic, numbers-only weekly HTML and text digest (`output/sunday_digest.html`, `output/whatsapp_digest.txt`).
+
+---
+
+## Covered Leagues
+
+Configured in [`config/leagues.yaml`](config/leagues.yaml) (season `28` — 2026/27):
+
+| League ID | Division | Official IFA Name | Tier | Region |
+| :-: | :--- | :--- | :--- | :--- |
+| `61` | Liga Alef North | ליגה א' צפון | Senior Tier 3 | North |
+| `62` | Liga Alef South | ליגה א' דרום | Senior Tier 3 | South |
+| `71` | Liga Bet North A | ליגה ב' צפון א' | Senior Tier 4 | North |
+| `72` | Liga Bet North B | ליגה ב' צפון ב' | Senior Tier 4 | North |
+| `73` | Liga Bet South A | ליגה ב' דרום א' | Senior Tier 4 | South |
+| `74` | Liga Bet South B | ליגה ב' דרום ב' | Senior Tier 4 | South |
+| `684` | Liga Gimel South | ליגה ג' דרום | Senior Tier 5 | South |
+| `102` | Liga Leumit LaNoar North | ליגה לאומית לנוער צפון | U19 Tier 2 | North |
+| `103` | Liga Leumit LaNoar South | ליגה לאומית לנוער דרום | U19 Tier 2 | South |
+
+---
+
+## Star Schema (Silver Layer)
 
 ```mermaid
 erDiagram
@@ -61,16 +69,13 @@ erDiagram
         bigint player_id PK
         varchar full_name
         date birth_date
-        integer birth_year
         integer age
-        varchar nationality
-        bigint current_team_id FK
-        bigint current_league_id FK
         boolean is_u21
         boolean is_u23
+        bigint current_team_id FK
+        bigint current_league_id FK
         timestamp dbt_valid_from
         timestamp dbt_valid_to
-        boolean is_current
     }
 
     dim_teams {
@@ -79,12 +84,10 @@ erDiagram
         varchar team_name_normalized
         varchar club_prefix
         varchar city
-        varchar home_stadium
     }
 
     dim_leagues {
         bigint league_id PK
-        bigint season_id
         varchar league_name_en
         varchar league_name_he
         varchar tier
@@ -95,41 +98,30 @@ erDiagram
     dim_dates {
         integer date_key PK
         date full_date
-        integer day_of_week
         varchar day_name
         boolean is_weekend_matchday
-        integer season_year
         varchar season_label
     }
 
     fact_match_appearances {
-        varchar appearance_key PK "MD5(match_id || '-' || player_id)"
-        bigint match_id FK
+        varchar appearance_key PK
+        bigint match_id
         bigint player_id FK
         bigint team_id FK
         bigint opponent_team_id FK
         bigint league_id FK
         integer date_key FK
-        varchar team_side
-        integer shirt_number
         boolean is_starter
-        boolean is_captain
-        boolean is_goalkeeper
-        integer sub_in_minute
-        integer sub_out_minute
-        integer yellow_card_minute
-        integer red_card_minute
         integer minutes_played
         integer goals_scored
         integer yellow_cards
         integer red_cards
         boolean is_clean_sheet
-        timestamp ingested_at
     }
 
     fact_match_events {
-        varchar event_key PK "MD5(match_id || '-' || event_seq)"
-        bigint match_id FK
+        varchar event_key PK
+        bigint match_id
         integer event_seq
         bigint player_id FK
         bigint team_id FK
@@ -137,166 +129,116 @@ erDiagram
         integer date_key FK
         varchar event_type
         integer minute
-        integer stoppage_minute
-        varchar team_side
-        varchar player_name
-        integer shirt_number
-        bigint related_player_id FK
-        varchar related_player_name
-        integer related_shirt_number
-        varchar description
-        timestamp ingested_at
     }
 
-    dim_players ||--o{ fact_match_appearances : "has_match_appearances"
-    dim_teams ||--o{ fact_match_appearances : "fields_player"
-    dim_teams ||--o{ fact_match_appearances : "faces_opponent"
-    dim_leagues ||--o{ fact_match_appearances : "features_appearance"
-    dim_dates ||--o{ fact_match_appearances : "played_on_date"
-
-    dim_players ||--o{ fact_match_events : "participates_in"
-    dim_teams ||--o{ fact_match_events : "team_credited"
-    dim_leagues ||--o{ fact_match_events : "occurs_in_league"
-    dim_dates ||--o{ fact_match_events : "event_timestamp_date"
+    dim_players ||--o{ fact_match_appearances : plays
+    dim_teams ||--o{ fact_match_appearances : team
+    dim_teams ||--o{ fact_match_appearances : opponent
+    dim_leagues ||--o{ fact_match_appearances : league
+    dim_dates ||--o{ fact_match_appearances : date
+    dim_players ||--o{ fact_match_events : involves
+    dim_teams ||--o{ fact_match_events : credited
+    dim_leagues ||--o{ fact_match_events : league
+    dim_dates ||--o{ fact_match_events : date
 ```
 
-### Why SCD Type 2 Matters in Football Warehousing
-In football analytics, treating player biographical data as **Slowly Changing Dimension Type 1 (overwrite)** leads to severe data corruption. If Player X scores 8 goals for *Team X* in September and transfers to *Team Y* in January:
-* An **SCD Type 1** pipeline overwrites `current_team_id`, erroneously showing a Player scoring 8 goals for *X* in September match sheets.
-* Our **SCD Type 2 (`snap_players_scd2`)** snapshot engine tracks changes to `['current_team_id', 'current_team_name_normalized', 'current_league_id']`, assigning `dbt_valid_from`, `dbt_valid_to`, and `is_current`:
+---
+
+## Breakout Index & Scouting Tags
+
+`mart_breakout_prospects` computes a 0–100 composite score from three scouting flags (up to 70 points) and two statistical benchmarks (up to 30 points):
+
+| Component | Max Weight | Definition |
+| :--- | :-: | :--- |
+| **U21 Ironman** (`is_u21_ironman`) | `25` | Age <= 21 with >= 80% of the club's available senior-league minutes. |
+| **Sudden Role Breakout** (`is_sudden_role_breakout`) | `25` | Avg minutes jumped +45+ in the last 3 games vs. the prior 5, or scored off the bench in consecutive games. |
+| **Youth-to-Senior Call-Up** (`is_youth_senior_callup`) | `20` | Played in or holds dual registration across both U19 Youth and Senior divisions. |
+| **League Z-Score** (`league_z_score`) | `15` | `clamp((league_z_score + 1.0) * 5, 0, 15)` on NPG/90 within division. |
+| **Team Goal Share** (`team_goal_share_pct`) | `15` | `clamp(team_goal_share_pct * 0.30, 0, 15)`. |
 
 ---
 
-## Production CI/CD & Weekend Automation
+## Dashboard & Weekly Digest
 
-The production pipeline is fully automated via GitHub Actions in [`.github/workflows/weekly_scout_sync.yml`](.github/workflows/weekly_scout_sync.yml):
+The Streamlit app ([`app.py`](app.py)) has five tabs:
 
-```mermaid
-flowchart TD
-    cron1["Saturday 23:30 IST<br/>(30 21 * * 6 UTC)"] --> JobSync["Job: sync-and-scout<br/>(ubuntu-latest)"]
-    cron2["Sunday 07:00 IST<br/>(0 5 * * 0 UTC)"] --> JobSync
-    dispatch["Manual workflow_dispatch"] --> JobSync
+1. **Breakout Radar** — Sidebar filters (tier, region, league, age, minutes, club, tag presets), interactive quadrant scatter plot, leaderboard table, session shortlist builder, and CSV / Markdown brief exports.
+2. **Player Deep-Dive** — Cross-league search, multi-club/dual-squad toggle, direct link to the official IFA profile, grounded 2-sentence scout note, match-by-match chart with 5-match rolling minutes trend, 6-axis division percentile radar, game log, and SCD2 transfer timeline.
+3. **Head-to-Head** — Side-by-side comparison of any two players with overlaid percentile radar, metric breakdown, and cumulative minutes/goals curves.
+4. **League & Transfer Intel** — 9-division benchmark table, top senior clubs giving minutes to U21 players, and a live SCD2 transfer feed.
+5. **Pipeline & Health** — Warehouse counts, DOB coverage, per-division freshness, filterable dbt test results (`dbt_health_summary.json`), ETL ingestion chart, and run audit log.
 
-    subgraph Pipeline["Weekly Pipeline Execution"]
-        JobSync --> Step1["1. Install uv & Python 3.12"]
-        Step1 --> Step2["2. Install Dependencies & Playwright Chromium"]
-        Step2 --> Step3["3. Run Bronze Crawler<br/>(ifa_crawler.py --lookback-days 7)"]
-        Step3 --> Step4["4. Run Player Enricher<br/>(player_enricher.py)"]
-        Step4 --> Step5{"5. Execute dbt build"}
-        
-        Step5 -- Failure --> StepAlert["Send Failure Alert Webhook<br/>(Telegram & Alert Webhook)"]
-        Step5 -- Success --> StepDigest["6. Run AI Scout Digest<br/>(scout_digest.py --region All)"]
-        StepDigest --> StepArtifact["7. Archive Sunday Digest<br/>(HTML, WhatsApp, PDF)"]
-        StepDigest --> StepDocsGen["8. Generate dbt docs<br/>(catalog.json & manifest.json)"]
-        StepDocsGen --> StepPagesUpload["9. Upload GitHub Pages Artifact"]
-    end
+Running `src/reporting/scout_digest.py` generates a standalone HTML report (`output/sunday_digest.html`) and a plain-text WhatsApp/Telegram summary (`output/whatsapp_digest.txt`) for the top 15 prospects.
 
-    StepPagesUpload --> JobDeploy["Job: deploy-docs<br/>Deploy dbt Lineage to GitHub Pages"]
+---
+
+## Automation & Data Quality
+
+- **GitHub Actions (`.github/workflows/weekly_scout_sync.yml`):** Runs on a self-hosted runner every Saturday at 23:30 IST and Sunday at 07:00 IST (plus manual `workflow_dispatch`). Executes the crawler, player enricher, `dbt build`, `export_dbt_health.py`, commits updated Parquet/DuckDB artifacts back to `main`, archives the weekly digest, and publishes `dbt docs` to GitHub Pages. Sends Telegram/webhook alerts if `dbt build` fails.
+- **dbt Tests (106 tests):** Schema checks (`unique`, `not_null`, `relationships`, `accepted_values`) plus 5 singular SQL tests (`assert_squad_size`, `assert_valid_minutes_played`, `assert_scd2_no_consecutive_duplicate_club`, `assert_breakout_index_bounds`, `assert_no_future_matches`).
+- **Pytest Suite (55 tests):** Covers HTML/Hebrew parsing (including second-yellow cards), watermarking, transfer detection, dbt health export, digest generation, dashboard loaders/charts, and a full Streamlit `AppTest` smoke test.
+
+---
+
+## Running Locally
+
+Requires Python 3.11+ and [`uv`](https://github.com/astral-sh/uv).
+
+```powershell
+# Install dependencies (pipeline + dev + dashboard)
+uv venv --python 3.12
+uv pip install -e ".[dev,dashboard]"
+
+# 1. Crawl recent matches (use --lookback-days 0 to crawl all uningested games)
+.\.venv\Scripts\python.exe src/ingest/ifa_crawler.py --lookback-days 7 --no-r2-sync
+
+# 2. Enrich unseen players, missing DOBs, and club transfers
+.\.venv\Scripts\python.exe src/ingest/player_enricher.py --no-r2-sync
+
+# 3. Build Silver & Gold tables, run all 106 dbt tests, and export health JSON
+cd dbt_project
+..\.venv\Scripts\dbt.exe build
+cd ..
+.\.venv\Scripts\python.exe src/utils/export_dbt_health.py
+
+# 4. Launch the Streamlit dashboard (http://localhost:8501)
+.\.venv\Scripts\streamlit.exe run app.py
+
+# 5. (Optional) Generate weekly HTML & text digest
+.\.venv\Scripts\python.exe src/reporting/scout_digest.py --region All
+
+# 6. Run unit & UI smoke tests
+.\.venv\Scripts\pytest.exe
 ```
 
-### Dual-Cron Weekend Schedule
-* **Saturday 23:30 IST (`30 21 * * 6 UTC`):** Executes post-matchday crawl to ingest weekend matches, lineups, and disciplinary cards.
-* **Sunday 07:00 IST (`0 5 * * 0 UTC`):** Executes morning run: discovers unseen players, updates SCD Type 2 bio cache, rebuilds Silver/Gold models, verifies all 110 data quality tests, generates the Sunday Scout Digest, and updates the live `dbt docs` lineage site.
-
-### Failure Alerting
-If `dbt build` fails (e.g. referential integrity error, squad size test failure), the workflow halts before calling the LLM and dispatches an immediate rich HTML alert to Telegram and Webhooks using GitHub Secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ALERT_WEBHOOK_URL`).
+Copy `.env.example` to `.env` if you want to configure MotherDuck, Cloudflare R2, or Telegram failure alerts.
 
 ---
 
-## Streamlit Interactive Scouting Explorer
-
-The web explorer ([`app.py`](app.py)) provides scouts and analysts with a responsive, modern slate-themed RTL Hebrew interface:
-
-### 1. Tab 1: Breakout Radar (רדאר פרוספקטים פורצים)
-* Comprehensive multi-parameter filtering: League, Tier, Region, Birth Year slider, Minimum Minutes, Club, and quick toggles (U21 Ironman, Super-Sub).
-* Metric cards: Total prospects, Breakout leader, Average age, Prospect goals, Max goal share %.
-
-### 2. Tab 2: Player Deep-Dive & SCD2 History (ניתוח מעמיק & ציר העברות)
-* Searchable player selector (type-to-filter by player name or club) displaying player age, current club, and Breakout Index.
-* High-level player profile card with active breakout badge tags (Ironman, Role Breakout, Youth Callup).
-* Match-by-match appearance history table detailing minutes, starters, and goals.
-* **SCD Type 2 Club Transfer Timeline:** Visual chronological timeline displaying past clubs, join dates, departure dates, and active club status.
-
-### 3. Tab 3: Pipeline & Warehouse Health (בריאות מחסן ו-ETL)
-* Live audit log viewer reading [`data/bronze/etl_run_logs.parquet`](data/bronze/etl_run_logs.parquet).
-* Real-time dbt test execution status parsed directly from `target/run_results.json` (showing passed tests, execution duration, and failure counts).
-* Active database target indicator (DuckDB local path vs. MotherDuck cloud instance).
-
----
-
-## Data Quality & Testing Suite
-
-Reliability is enforced through a two-tiered testing framework:
-
-### 1. dbt Data Quality & Business Rule Tests (110 Tests)
-* **Schema Constraints:** `unique`, `not_null`, `relationships` (referential foreign key integrity), and `accepted_values` across all dimensions and facts.
-* **Singular SQL Constraint Tests ([`dbt_project/tests/`](dbt_project/tests/)):**
-  * `assert_squad_size_valid`: Asserts total matchday squad size per game is within expected bounds ($18 \le \text{squad} \le 32$).
-  * `assert_minutes_played_range`: Enforces that calculated `minutes_played` never exceeds 120 minutes or drops below 0.
-  * `assert_no_future_matches`: Guarantees match dates never exceed current date.
-
-### 2. Pytest Unit & Integration Tests (43 Tests)
-Covers DOM parser edge cases, Hebrew date/minute tokenization, match watermarking idempotency, player bio cache change detection, and grounded digest formatting.
-
----
-
-## Repository Layout
+## Project Structure
 
 ```text
-il-scout-engine/
-├── .github/
-│   └── workflows/
-│       └── weekly_scout_sync.yml   # Weekend cron sync, failure alerts & GitHub Pages deployment
-├── config/
-│   └── leagues.yaml                # 8 target IFA divisions metadata & URLs
+├── .github/workflows/weekly_scout_sync.yml
+├── config/leagues.yaml
 ├── data/
-│   ├── bronze/                     # Hive-partitioned Parquet datasets
-│   │   ├── season_id=*/league_id=*/matches.parquet
-│   │   ├── season_id=*/league_id=*/appearances.parquet
-│   │   ├── players/bronze_players.parquet
-│   │   └── etl_run_logs.parquet    # Pipeline audit trail
-│   └── silver/
-│       └── scout_warehouse.duckdb  # Local DuckDB database
+│   ├── bronze/                      # Hive-partitioned Parquet + player cache + ETL logs
+│   └── silver/                      # scout_warehouse.duckdb + dbt_health_summary.json
 ├── dbt_project/
-│   ├── dbt_project.yml             # dbt configuration
-│   ├── profiles.yml                # DuckDB (dev) / MotherDuck (prod) profiles
-│   ├── macros/
-│   │   └── normalize_hebrew_club_name.sql # Standardizes Hebrew club prefixes
-│   ├── models/
-│   │   ├── sources.yml             # External Parquet source contracts
-│   │   ├── staging/                # Staging views (stg_matches, stg_appearances, stg_players)
-│   │   ├── silver/                 # Star Schema facts & dimensions
-│   │   └── gold/                   # Analytical breakout marts
-│   ├── snapshots/
-│   │   └── snap_players_scd2.sql   # SCD Type 2 transfer history engine
-│   └── tests/                      # Singular SQL constraint tests
-├── docs/
-│   ├── architecture.md             # Detailed architecture & schema specs
-│   └── assets/                     # Screenshot placeholders (.png / .gitkeep)
-├── output/                         # Generated HTML, WhatsApp & PDF digests
+│   ├── macros/                      # Hebrew club name normalization
+│   ├── models/{staging,silver,gold}/
+│   ├── snapshots/snap_players_scd2.sql
+│   └── tests/                       # Singular SQL quality tests
+├── docs/architecture.md
 ├── src/
-│   ├── ingest/
-│   │   ├── ifa_crawler.py          # Async Playwright crawler & watermarking
-│   │   └── player_enricher.py      # Player profile bio cache enricher
-│   ├── parsers/
-│   │   └── ifa_parser.py           # Lexbor fast HTML game & player DOM parser
-│   ├── reporting/
-│   │   └── scout_digest.py         # Grounded Hebrew scouting digest generator
-│   ├── schemas.py                  # Pydantic v2 data contracts & PyArrow schemas
-│   └── utils/
-│       ├── run_logger.py           # Structured ETL audit logging
-│       └── s3_storage.py           # Cloudflare R2 / S3 synchronization
-├── templates/
-│   └── sunday_digest.html          # Responsive RTL Jinja2 HTML report template
-├── tests/                          # Pytest suite (43 unit & parser tests)
-├── app.py                          # 3-tab Streamlit Scouting Explorer
-├── pyproject.toml                  # UV project configuration & dependencies
-├── context.md                      # Engineering rules, architectural standards & conventions
-└── README.md                       # Comprehensive recruiter-ready documentation
+│   ├── dashboard/                   # theme.py, data_loader.py, charts.py
+│   ├── ingest/                      # ifa_crawler.py, player_enricher.py
+│   ├── parsers/ifa_parser.py
+│   ├── reporting/                   # scout_notes.py, scout_digest.py
+│   ├── schemas.py
+│   └── utils/                       # export_dbt_health.py, run_logger.py, s3_storage.py
+├── templates/sunday_digest.html
+├── tests/
+├── app.py
+├── pyproject.toml
+└── requirements.txt
 ```
-
----
-
-## License & Acknowledgments
-Developed by **Brahamim42** as a portfolio project demonstrating Data Engineering and Analytics Engineering.
-Data sourced from the Israel Football Association ([football.org.il](https://www.football.org.il/)). Strictly for scouting research and analytical evaluation.

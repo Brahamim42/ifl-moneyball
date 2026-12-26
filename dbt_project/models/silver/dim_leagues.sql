@@ -10,7 +10,8 @@ with target_leagues as (
             (73, 28, 'Liga Bet South A', 'ליגה ב'' דרום א''', 'Senior Tier 4', 'Senior', 'South'),
             (74, 28, 'Liga Bet South B', 'ליגה ב'' דרום ב''', 'Senior Tier 4', 'Senior', 'South'),
             (102, 28, 'Liga Leumit LaNoar North', 'ליגה לאומית לנוער צפון', 'U19 Tier 2', 'Youth', 'North'),
-            (103, 28, 'Liga Leumit LaNoar South', 'ליגה לאומית לנוער דרום', 'U19 Tier 2', 'Youth', 'South')
+            (103, 28, 'Liga Leumit LaNoar South', 'ליגה לאומית לנוער דרום', 'U19 Tier 2', 'Youth', 'South'),
+            (684, 28, 'Liga Gimel South', 'ליגה ג'' דרום', 'Senior Tier 5', 'Senior', 'South')
     ) as t(league_id, season_id, league_name_en, league_name_he, tier, category, region)
 )
 select

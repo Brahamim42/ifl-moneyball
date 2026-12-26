@@ -58,3 +58,11 @@ leagues:
     region: "South"
     name_en: "Liga Leumit LaNoar South"
     name_he: "ליגה לאומית לנוער דרום"
+
+  - league_id: 684
+    season_id: 28
+    box_id: 20
+    tier: "Senior Tier 5"
+    region: "South"
+    name_en: "Liga Gimel South"
+    name_he: "ליגה ג' דרום"
